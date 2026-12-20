@@ -16,9 +16,9 @@
       <div class="logo-big">📸</div>
       <h1>PhotoArm</h1>
       <p class="empty-sub">Соберите коллаж из 1–15 фото. Рамки, фильтры, адаптивный контур — всё на месте.</p>
-      <button id="emptyUploadBtn" class="btn btn-primary btn-lg">
+      <label for="fileInput" id="emptyUploadBtn" class="btn btn-primary btn-lg">
         <span>＋</span> Выбрать фото
-      </button>
+      </label>
       <div class="empty-preview">
         <div class="preview-card"><div class="pc-grid pc-1"></div><span>Коллаж</span></div>
         <div class="preview-card"><div class="pc-frame"></div><span>Рамка</span></div>
@@ -38,7 +38,7 @@
       <div class="tb-actions">
         <button class="icon-btn" id="undoBtn" title="Отменить" disabled>↶</button>
         <button class="icon-btn" id="redoBtn" title="Повторить" disabled>↷</button>
-        <button class="icon-btn" id="addPhotoBtn" title="Добавить фото">＋</button>
+        <label for="fileInput" class="icon-btn" id="addPhotoBtn" title="Добавить фото">＋</label>
         <button class="icon-btn" id="themeBtn" title="Тема">🌗</button>
         <button class="btn btn-primary btn-sm" id="saveBtn">Готово</button>
       </div>
@@ -117,7 +117,7 @@
             </label>
           </div>
           <div class="panel-row" id="customFrameRow" style="display:none">
-            <button class="btn btn-outline btn-sm" id="loadPngBtn">Загрузить PNG-рамку</button>
+            <label for="pngFrameInput" class="btn btn-outline btn-sm" id="loadPngBtn">Загрузить PNG-рамку</label>
             <span class="hint" id="pngFrameName"></span>
           </div>
         </div>
@@ -162,8 +162,8 @@
   </section>
 
   <!-- ===== HIDDEN INPUTS ===== -->
-  <input type="file" id="fileInput" accept="image/*" multiple hidden>
-  <input type="file" id="pngFrameInput" accept="image/png" hidden>
+  <input type="file" id="fileInput" class="file-hidden" accept="image/*" multiple>
+  <input type="file" id="pngFrameInput" class="file-hidden" accept="image/png,image/*">
 
   <!-- ===== PREVIEW MODAL (fallback) ===== -->
   <div class="modal hidden" id="previewModal">
