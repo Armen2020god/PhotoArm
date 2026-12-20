@@ -1,14 +1,9 @@
-// Поддержка Telegram и браузера
 const tg = window.Telegram?.WebApp || { ready(){}, expand(){}, close(){}, initDataUnsafe: {} };
 tg.ready();
 tg.expand();
 
 // ВСТАВЬ СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_9kYrISxwlD7XV8j2HI8dtBXamcgckjEm3IzgEHEfRCx934NPTqj1cXQ3oJlPnIgo0A/exec";
-
-
-const sendBtn = document.getElementById('sendBtn');
-if (sendBtn) sendBtn.remove();
 
 const fileInput = document.getElementById('fileInput');
 const frameInput = document.getElementById('frameInput');
@@ -77,7 +72,7 @@ frameInput.addEventListener('change', async (e) => {
 
   customFrameImg = await loadImageFromFile(file);
   customFrameHole = detectTransparentHole(customFrameImg);
-  frameStatus.textContent = `Загружена рамка: ${file.name} (${customFrameImg.width}×${customFrameImg.height})`;
+  frameStatus.textContent = `Загружена: ${file.name} (${customFrameImg.width}×${customFrameImg.height})`;
   schedulePreview();
 });
 
@@ -85,10 +80,10 @@ frameInput.addEventListener('change', async (e) => {
 function schedulePreview() {
   if (!photoDataUrls.length) return;
   clearTimeout(renderTimer);
-  statusMsg.textContent = "Обновляю предпросмотр...";
+  statusMsg.textContent = "Обновляю...";
   renderTimer = setTimeout(async () => {
     await renderPreview();
-    statusMsg.textContent = "Предпросмотр готов. Фото не обрезаются.";
+    statusMsg.textContent = "Готово к сохранению";
   }, 120);
 }
 
@@ -337,7 +332,6 @@ function drawCollageInsideBox(images, bx, by, bw, bh) {
   });
 }
 
-// --- Поиск прозрачного окна в PNG ---
 function detectTransparentHole(img) {
   const c = document.createElement('canvas');
   c.width = img.width;
@@ -408,7 +402,7 @@ function drawBuiltinOverlay(w, h, border, drawW, drawH, bottomExtra) {
     ctx.fillStyle = '#555';
     ctx.font = `500 ${Math.round(w * 0.032)}px sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText("Telegram Mini App • " + new Date().toLocaleDateString('ru-RU'), w / 2, h - bottomExtra * 0.42);
+    ctx.fillText("Photo Studio • " + new Date().toLocaleDateString('ru-RU'), w / 2, h - bottomExtra * 0.42);
   } else if (currentTemplate === 'gold') {
     ctx.strokeStyle = '#d4af37';
     ctx.lineWidth = Math.max(4, w * 0.009);
@@ -444,57 +438,32 @@ function roundRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// --- Нажатие "Скачать фото" → открывает окно с 2 кнопками ---
+// --- Кнопка "Сохранить фото" → минималистичное окно ---
 downloadBtn.addEventListener('click', () => {
   const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
   showSaveModal(dataUrl);
 });
 
-// --- Модальное окно: только "Сохранить в галерею" и "Закрыть" ---
 function showSaveModal(dataUrl) {
-  let modal = document.getElementById('saveModalOverlay');
-  if (modal) modal.remove();
+  const old = document.getElementById('saveModalOverlay');
+  if (old) old.remove();
 
-  modal = document.createElement('div');
-  modal.id = 'saveModalOverlay';
-  modal.style.cssText = `
-    position: fixed; inset: 0; z-index: 99999;
-    background: rgba(0,0,0,0.92);
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    padding: 16px; box-sizing: border-box;
-    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-    color: #fff; overflow-y: auto;
+  const overlay = document.createElement('div');
+  overlay.id = 'saveModalOverlay';
+  overlay.className = 'save-overlay';
+
+  overlay.innerHTML = `
+    <div class="save-sheet">
+      <div class="save-title">Фото готово</div>
+      <div class="save-desc">Нажми «Сохранить в галерею» — фото придёт в чат бота, откуда его можно сохранить в галерею телефона.</div>
+      <img class="save-preview" src="${dataUrl}">
+      <div class="save-status" id="modalStatus"></div>
+      <button class="save-btn-primary" id="saveGalleryBtn">Сохранить в галерею</button>
+      <button class="save-btn-secondary" id="closeModalBtn">Закрыть</button>
+    </div>
   `;
 
-  modal.innerHTML = `
-    <div style="font-size:18px; font-weight:700; margin-bottom:8px; text-align:center;">
-      Фото готово!
-    </div>
-    <div id="modalStatus" style="font-size:13px; color:#b8d8ff; text-align:center; max-width:350px; margin-bottom:12px;">
-      Нажми «Сохранить в галерею» — фото придёт в чат с ботом, где его можно сохранить в галерею.
-    </div>
-    <img src="${dataUrl}" style="
-      max-width:100%; max-height:55vh; border-radius:12px;
-      box-shadow: 0 6px 24px rgba(0,0,0,0.6);
-      -webkit-touch-callout: default;
-      user-select: auto;
-      margin-bottom: 16px;
-    ">
-    <button id="saveGalleryBtn" style="
-      width:100%; max-width:350px; padding:15px; margin-bottom:10px;
-      background:#2ea6ff; color:#fff; border:none; border-radius:14px;
-      font-size:16px; font-weight:700;
-    ">💾 Сохранить в галерею</button>
-
-    <button id="closeModalBtn" style="
-      width:100%; max-width:350px; padding:14px;
-      background:#2b2b2b; color:#fff; border:none; border-radius:14px;
-      font-size:16px; font-weight:600;
-    ">Закрыть</button>
-  `;
-
-  document.body.appendChild(modal);
+  document.body.appendChild(overlay);
 
   const modalStatus = document.getElementById('modalStatus');
   const saveGalleryBtn = document.getElementById('saveGalleryBtn');
@@ -502,7 +471,7 @@ function showSaveModal(dataUrl) {
 
   saveGalleryBtn.addEventListener('click', async () => {
     saveGalleryBtn.disabled = true;
-    saveGalleryBtn.textContent = "Отправляю в чат...";
+    saveGalleryBtn.textContent = "Отправляю...";
 
     const chatId = tg.initDataUnsafe?.user?.id;
 
@@ -516,39 +485,39 @@ function showSaveModal(dataUrl) {
         const json = await res.json();
 
         if (json.status === "ok") {
-          modalStatus.textContent = "Фото отправлено в чат бота! Закрываю окно...";
+          modalStatus.textContent = "Отправлено в чат бота. Закрываю...";
           saveGalleryBtn.textContent = "Отправлено ✓";
           setTimeout(() => tg.close(), 900);
           return;
         } else {
-          modalStatus.textContent = "Ошибка бота: " + (json.message || "неизвестно");
+          modalStatus.textContent = "Ошибка: " + (json.message || "неизвестно");
         }
       } catch (err) {
-        modalStatus.textContent = "Сервер не ответил. Пробую запасной способ...";
+        modalStatus.textContent = "Сервер не ответил. Пробую другой способ...";
       }
     }
 
-    // Запасной способ, если Apps Script не настроен / не ответил
+    // Запасной вариант
     try {
       const blob = dataUrlToBlob(dataUrl);
       const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file], title: 'Моё фото' });
-        modalStatus.textContent = "Открыто меню «Поделиться» — выбери галерею или «Фото».";
+        modalStatus.textContent = "Открыто меню «Поделиться».";
         saveGalleryBtn.disabled = false;
-        saveGalleryBtn.textContent = "💾 Сохранить в галерею";
+        saveGalleryBtn.textContent = "Сохранить в галерею";
         return;
       }
     } catch (e) {}
 
-    modalStatus.textContent = "Нажми и удерживай фото выше → «Сохранить изображение».";
+    modalStatus.textContent = "Удерживай фото выше → «Сохранить изображение».";
     saveGalleryBtn.disabled = false;
-    saveGalleryBtn.textContent = "💾 Сохранить в галерею";
+    saveGalleryBtn.textContent = "Сохранить в галерею";
   });
 
   closeModalBtn.addEventListener('click', () => {
-    modal.remove();
+    overlay.remove();
   });
 }
 
