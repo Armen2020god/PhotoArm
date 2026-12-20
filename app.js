@@ -1,10 +1,57 @@
-const tg = window.Telegram?.WebApp || { ready(){}, expand(){}, close(){}, initDataUnsafe: {} };
+const tg = window.Telegram?.WebApp || {
+  ready(){}, expand(){}, close(){},
+  initDataUnsafe: {}, colorScheme: 'light',
+  setHeaderColor(){}, setBackgroundColor(){}
+};
 tg.ready();
 tg.expand();
 
 // ВСТАВЬ СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_9kYrISxwlD7XV8j2HI8dtBXamcgckjEm3IzgEHEfRCx934NPTqj1cXQ3oJlPnIgo0A/exec";
 
+// --- Тема (светлая / тёмная) ---
+const themeToggle = document.getElementById('themeToggle');
+const themeIcon = document.getElementById('themeIcon');
+const metaTheme = document.querySelector('meta[name="theme-color"]');
+
+function applyTheme(theme, save = true) {
+  document.documentElement.setAttribute('data-theme', theme);
+  themeIcon.textContent = theme === 'dark' ? '☀' : '☾';
+
+  const bg = theme === 'dark' ? '#0d0d0f' : '#f4f4f6';
+  const header = theme === 'dark' ? '#0d0d0f' : '#f4f4f6';
+  if (metaTheme) metaTheme.setAttribute('content', bg);
+
+  try {
+    tg.setHeaderColor?.(header);
+    tg.setBackgroundColor?.(bg);
+  } catch (e) {}
+
+  if (save) localStorage.setItem('photoStudioTheme', theme);
+}
+
+(function initTheme() {
+  const saved = localStorage.getItem('photoStudioTheme');
+  const systemDark = tg.colorScheme === 'dark';
+  const initial = saved || (systemDark ? 'dark' : 'light');
+  applyTheme(initial, false);
+})();
+
+themeToggle.addEventListener('click', () => {
+  const current = document.documentElement.getAttribute('data-theme');
+  applyTheme(current === 'dark' ? 'light' : 'dark', true);
+});
+
+// Если пользователь не выбирал вручную — слушаем смену темы в Telegram
+if (tg.onEvent) {
+  tg.onEvent('themeChanged', () => {
+    if (!localStorage.getItem('photoStudioTheme')) {
+      applyTheme(tg.colorScheme === 'dark' ? 'dark' : 'light', false);
+    }
+  });
+}
+
+// --- Элементы ---
 const fileInput = document.getElementById('fileInput');
 const frameInput = document.getElementById('frameInput');
 const previewThumbs = document.getElementById('previewThumbs');
@@ -438,7 +485,7 @@ function roundRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// --- Кнопка "Сохранить фото" → минималистичное окно ---
+// --- Кнопка "Сохранить фото" ---
 downloadBtn.addEventListener('click', () => {
   const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
   showSaveModal(dataUrl);
@@ -497,7 +544,6 @@ function showSaveModal(dataUrl) {
       }
     }
 
-    // Запасной вариант
     try {
       const blob = dataUrlToBlob(dataUrl);
       const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
