@@ -21,11 +21,11 @@
     </header>
 
     <section class="card upload-card">
-      <div class="section-label">01 · Фотографии</div>
+      <div class="section-label">01 · Фотографии (до 15)</div>
       <label class="upload-box">
         <input type="file" id="fileInput" accept="image/*" multiple>
         <span class="upload-plus">+</span>
-        <span class="upload-text">Выбрать 1–5 фото</span>
+        <span class="upload-text">Выбрать 1–15 фото</span>
       </label>
       <div id="previewThumbs" class="thumbs"></div>
     </section>
@@ -63,10 +63,37 @@
       </section>
 
       <section class="card preview-card">
-        <div class="section-label">04 · Предпросмотр</div>
+        <div class="section-label">04 · Предпросмотр и редактор</div>
         <div class="canvas-wrap">
-          <canvas id="resultCanvas"></canvas>
+          <div class="canvas-stack">
+            <canvas id="resultCanvas"></canvas>
+            <canvas id="overlayCanvas"></canvas>
+          </div>
         </div>
+
+        <div id="photoEditor" class="photo-editor hidden">
+          <div class="photo-editor-head">
+            <span id="selectedLabel" class="selected-label">Фото №1</span>
+            <button id="resetPhotoBtn" class="mini-btn">↺ Сброс</button>
+          </div>
+
+          <div class="size-row">
+            <button id="sizeMinusBtn" class="step-btn" aria-label="Уменьшить">−</button>
+            <input type="range" id="sizeSlider" min="50" max="160" step="5" value="100">
+            <button id="sizePlusBtn" class="step-btn" aria-label="Увеличить">+</button>
+            <span id="sizeValue" class="size-value">100%</span>
+          </div>
+
+          <div class="order-row">
+            <button id="movePrevBtn" class="order-btn">◀ Назад</button>
+            <button id="moveNextBtn" class="order-btn">Вперёд ▶</button>
+          </div>
+
+          <div class="hint">
+            Нажми на фото, чтобы выбрать. Потяни внутри фото — сдвинуть; перетащи на другое — поменять местами.
+          </div>
+        </div>
+
         <div id="statusMsg" class="status-text"></div>
       </section>
 
