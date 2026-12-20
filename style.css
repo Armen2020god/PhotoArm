@@ -1,14 +1,37 @@
 :root {
   --bg: #f4f4f6;
   --surface: #ffffff;
+  --surface-2: #f0f0f4;
+  --stage: #f7f7fa;
+  --stage-border: #eaeaf0;
   --text: #111113;
   --muted: #8a8a8f;
   --border: #e6e6eb;
   --accent: #111113;
   --accent-text: #ffffff;
+  --canvas-shadow: 0 8px 28px rgba(0, 0, 0, 0.10);
+  --canvas-border: rgba(0, 0, 0, 0.06);
   --radius: 20px;
   --radius-sm: 14px;
   --shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+  --overlay: rgba(17, 17, 19, 0.65);
+}
+
+html[data-theme="dark"] {
+  --bg: #0d0d0f;
+  --surface: #17171a;
+  --surface-2: #222227;
+  --stage: #111114;
+  --stage-border: #232328;
+  --text: #f4f4f6;
+  --muted: #8c8c94;
+  --border: #2a2a31;
+  --accent: #f4f4f6;
+  --accent-text: #111113;
+  --canvas-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  --canvas-border: rgba(255, 255, 255, 0.08);
+  --shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+  --overlay: rgba(0, 0, 0, 0.78);
 }
 
 * {
@@ -23,6 +46,7 @@ html, body {
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 .app {
@@ -31,8 +55,12 @@ html, body {
   padding: 18px 16px calc(36px + env(safe-area-inset-bottom));
 }
 
+/* Шапка */
 .header {
-  padding: 8px 4px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px 18px;
 }
 
 .brand {
@@ -45,16 +73,40 @@ html, body {
   font-size: 13px;
   color: var(--muted);
   margin-top: 4px;
-  letter-spacing: 0.02em;
 }
 
+.theme-toggle {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  box-shadow: var(--shadow);
+  transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+.theme-toggle:active {
+  transform: scale(0.94);
+}
+
+.theme-icon {
+  line-height: 1;
+}
+
+/* Карточки */
 .card {
   background: var(--surface);
   border-radius: var(--radius);
   padding: 16px;
   margin-bottom: 14px;
   box-shadow: var(--shadow);
-  border: 1px solid rgba(0,0,0,0.03);
+  border: 1px solid var(--border);
+  transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
 .section-label {
@@ -78,16 +130,15 @@ html, body {
   justify-content: center;
   gap: 8px;
   padding: 22px 14px;
-  border: 1.5px dashed #d4d4dc;
+  border: 1.5px dashed var(--border);
   border-radius: var(--radius-sm);
-  background: #fafafc;
+  background: var(--surface-2);
   cursor: pointer;
   transition: border-color 0.2s, background 0.2s;
 }
 
 .upload-box:active {
-  border-color: var(--accent);
-  background: #f0f0f4;
+  border-color: var(--text);
 }
 
 .upload-box input {
@@ -137,7 +188,7 @@ html, body {
 .segment {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  background: #f0f0f4;
+  background: var(--surface-2);
   border-radius: var(--radius-sm);
   padding: 4px;
   gap: 4px;
@@ -166,7 +217,7 @@ html, body {
 .segment-item:has(input:checked) {
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
 
 /* Шаблоны */
@@ -212,7 +263,7 @@ html, body {
   text-align: center;
   padding: 11px;
   border-radius: 12px;
-  background: #f0f0f4;
+  background: var(--surface-2);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -229,27 +280,30 @@ html, body {
   text-align: center;
 }
 
-/* Предпросмотр */
+/* Минималистичный предпросмотр */
 .preview-card {
   padding-bottom: 14px;
 }
 
 .canvas-wrap {
-  background: repeating-conic-gradient(#f0f0f4 0% 25%, #fafafc 0% 50%) 50% / 16px 16px;
+  background: var(--stage);
+  border: 1px solid var(--stage-border);
   border-radius: var(--radius-sm);
   padding: 12px;
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: 200px;
+  min-height: 220px;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
 #resultCanvas {
   max-width: 100%;
-  max-height: 58vh;
+  max-height: 56vh;
   border-radius: 10px;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.12);
-  background: #fff;
+  box-shadow: var(--canvas-shadow);
+  border: 1px solid var(--canvas-border);
+  background: #ffffff;
 }
 
 /* Главная кнопка */
@@ -263,8 +317,8 @@ html, body {
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.01em;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
-  transition: transform 0.15s, opacity 0.15s;
+  box-shadow: var(--shadow);
+  transition: transform 0.15s, opacity 0.15s, background-color 0.25s;
 }
 
 .primary-btn:active {
@@ -280,14 +334,14 @@ html, body {
   min-height: 16px;
 }
 
-/* Модальное окно сохранения (минимализм) */
+/* Модальное окно сохранения */
 .save-overlay {
   position: fixed;
   inset: 0;
   z-index: 99999;
-  background: rgba(17, 17, 19, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: var(--overlay);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -304,7 +358,8 @@ html, body {
   color: var(--text);
   border-radius: 24px;
   padding: 20px 18px calc(18px + env(safe-area-inset-bottom));
-  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
   text-align: center;
   animation: sheetUp 0.22s ease-out;
 }
@@ -331,10 +386,12 @@ html, body {
   max-width: 100%;
   max-height: 44vh;
   border-radius: 14px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--canvas-shadow);
+  border: 1px solid var(--canvas-border);
   margin-bottom: 14px;
   -webkit-touch-callout: default;
   user-select: auto;
+  background: #fff;
 }
 
 .save-status {
