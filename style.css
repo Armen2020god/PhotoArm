@@ -151,7 +151,7 @@ html, body {
   color: var(--text);
 }
 
-/* Миниатюры с удалением и выбором */
+/* Миниатюры */
 .thumbs {
   display: flex;
   gap: 8px;
@@ -174,6 +174,10 @@ html, body {
 
 .thumb-item.active {
   border-color: #2ea6ff;
+}
+
+.thumb-item.swap-source {
+  border-color: #22c55e;
 }
 
 .thumb-item img {
@@ -201,7 +205,7 @@ html, body {
   padding: 0;
 }
 
-/* Сегментированный переключатель */
+/* Сегмент */
 .segment {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -300,11 +304,12 @@ html, body {
   background: var(--stage);
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-sm);
-  padding: 12px;
+  padding: 10px;
   display: flex;
   justify-content: center;
-  align-items: flex-start;
+  align-items: center;
   min-height: 220px;
+  overflow: hidden;
   transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
@@ -318,6 +323,8 @@ html, body {
 #resultCanvas {
   display: block;
   max-width: 100%;
+  max-height: 58vh;
+  width: auto;
   height: auto;
   border-radius: 10px;
   box-shadow: var(--canvas-shadow);
@@ -332,10 +339,10 @@ html, body {
   height: 100%;
   border-radius: 10px;
   touch-action: none;
-  cursor: pointer;
+  cursor: grab;
 }
 
-/* Панель редактирования выбранного фото */
+/* Редактор */
 .photo-editor {
   margin-top: 14px;
   padding-top: 14px;
@@ -400,26 +407,38 @@ html, body {
   color: var(--muted);
 }
 
-.order-row {
+.tool-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-top: 6px;
 }
 
-.order-btn {
-  padding: 10px;
+.tool-btn {
+  padding: 10px 8px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  transition: all 0.18s ease;
+}
+
+.tool-btn.active {
+  background: #22c55e;
+  color: #ffffff;
+  border-color: #22c55e;
+}
+
+.tool-btn:disabled {
+  opacity: 0.45;
 }
 
 .order-btn:active,
 .mini-btn:active,
-.step-btn:active {
+.step-btn:active,
+.tool-btn:active {
   opacity: 0.75;
 }
 
