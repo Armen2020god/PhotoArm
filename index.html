@@ -74,30 +74,32 @@
         <div id="photoEditor" class="photo-editor hidden">
           <div class="photo-editor-head">
             <span id="selectedLabel" class="selected-label">Фото №1</span>
-            <button id="resetPhotoBtn" class="mini-btn">↺ Сброс</button>
+            <button id="resetPhotoBtn" class="mini-btn" type="button">↺ Сброс</button>
           </div>
 
           <div class="size-row">
-            <button id="sizeMinusBtn" class="step-btn" aria-label="Уменьшить">−</button>
-            <input type="range" id="sizeSlider" min="50" max="160" step="5" value="100">
-            <button id="sizePlusBtn" class="step-btn" aria-label="Увеличить">+</button>
+            <button id="sizeMinusBtn" class="step-btn" type="button" aria-label="Уменьшить">−</button>
+            <input type="range" id="sizeSlider" min="30" max="250" step="5" value="100">
+            <button id="sizePlusBtn" class="step-btn" type="button" aria-label="Увеличить">+</button>
             <span id="sizeValue" class="size-value">100%</span>
           </div>
 
-          <div class="order-row">
-            <button id="movePrevBtn" class="order-btn">◀ Назад</button>
-            <button id="moveNextBtn" class="order-btn">Вперёд ▶</button>
+          <div class="tool-grid">
+            <button id="swapModeBtn" class="tool-btn" type="button">⇄ Поменять местами</button>
+            <button id="autoLayoutBtn" class="tool-btn" type="button">Авто-сетка</button>
+            <button id="layerUpBtn" class="tool-btn" type="button">Слой ↑</button>
+            <button id="layerDownBtn" class="tool-btn" type="button">Слой ↓</button>
           </div>
 
-          <div class="hint">
-            Нажми на фото, чтобы выбрать. Потяни внутри фото — сдвинуть; перетащи на другое — поменять местами.
+          <div id="editorHint" class="hint">
+            Перетаскивай фото свободно по полю. Рядом с другими они примагничиваются, а рамка сама подстроится под расположение.
           </div>
         </div>
 
         <div id="statusMsg" class="status-text"></div>
       </section>
 
-      <button id="downloadBtn" class="primary-btn">Сохранить фото</button>
+      <button id="downloadBtn" class="primary-btn" type="button">Сохранить фото</button>
     </div>
   </div>
 
