@@ -3,7 +3,7 @@
    ============================================================ */
 
 /* ⚠️ ВСТАВЬТЕ ВАШ URL Google Apps Script здесь (как в старом коде) */
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycby_9kYrISxwlD7XV8j2HI8dtBXamcgckjEm3IzgEHEfRCx934NPTqj1cXQ3oJlPnIgo0A/exec';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz_REPLACE_ME/exec';
 
 /* ---------- КОНСТАНТЫ ---------- */
 const MAX_PHOTOS = 15;
@@ -102,6 +102,7 @@ function restoreState(snap) {
   state.customHoleCanvas = snap.customHoleCanvas;
   updateCanvasResolution();
   layoutCanvas();
+  autoArrangePhotos();
   renderAll();
   syncUIFromState();
   renderThumbnails();
@@ -167,20 +168,21 @@ function loadImage(src) {
 }
 
 async function fileToImage(file) {
-  // 1) blob: URL (без crossOrigin!)
   try {
     const url = URL.createObjectURL(file);
     const img = await loadImage(url);
+    if (!img.naturalWidth || !img.naturalHeight) throw new Error('empty image');
     return img;
   } catch (e) {
-    // 2) fallback через FileReader
     const dataUrl = await new Promise((resolve, reject) => {
       const fr = new FileReader();
       fr.onload = () => resolve(fr.result);
       fr.onerror = () => reject(new Error('FileReader error'));
       fr.readAsDataURL(file);
     });
-    return await loadImage(dataUrl);
+    const img = await loadImage(dataUrl);
+    if (!img.naturalWidth || !img.naturalHeight) throw new Error('empty image');
+    return img;
   }
 }
 
@@ -195,19 +197,34 @@ function selectedPhoto() {
 function updateCanvasResolution() {
   const { w: aw, h: ah } = ASPECTS[state.aspect];
   const maxDim = 1080;
+  let nw, nh;
   if (aw >= ah) {
-    canvas.width = maxDim;
-    canvas.height = Math.round(maxDim * ah / aw);
+    nw = maxDim;
+    nh = Math.round(maxDim * ah / aw);
   } else {
-    canvas.height = maxDim;
-    canvas.width = Math.round(maxDim * aw / ah);
+    nh = maxDim;
+    nw = Math.round(maxDim * aw / ah);
+  }
+  if (canvas.width !== nw || canvas.height !== nh) {
+    canvas.width = nw;
+    canvas.height = nh;
   }
 }
 
 function layoutCanvas() {
   const wrap = $('canvasWrap');
   const rect = wrap.getBoundingClientRect();
-  if (rect.width === 0 || rect.height === 0) return;
+  if (rect.width < 10 || rect.height < 10) {
+    // Layout ещё не пересчитан (например, только что показали editor). Пробуем после RAF.
+    requestAnimationFrame(() => {
+      const r2 = wrap.getBoundingClientRect();
+      if (r2.width >= 10 && r2.height >= 10) {
+        layoutCanvas();
+        renderAll();
+      }
+    });
+    return;
+  }
   const { w: aw, h: ah } = ASPECTS[state.aspect];
   const aspect = aw / ah;
   let dw = rect.width;
@@ -270,8 +287,8 @@ async function addFiles(fileList) {
       state.photos.push({
         id: uid(),
         img,
-        baseW: img.naturalWidth || img.width,
-        baseH: img.naturalHeight || img.height,
+        baseW: img.naturalWidth,
+        baseH: img.naturalHeight,
         x: 0, y: 0,
         scale: 1,
         rotation: 0,
@@ -282,26 +299,35 @@ async function addFiles(fileList) {
       });
       added++;
     } catch (err) {
-      console.warn('load fail:', file.name, err);
+      console.warn('[PhotoArm] load fail:', file?.name, err);
     }
   }
 
   $('fileInput').value = '';
+
+  console.log('[PhotoArm] added:', added, 'total:', state.photos.length);
 
   if (!added) {
     toast('Не удалось открыть фото');
     return;
   }
 
-  if (state.photos.length && $('editor').classList.contains('hidden')) {
-    showEditor();
+  // Показать редактор, если скрыт, и ДОЖДАТЬСЯ пересчёта layout
+  const needShow = $('editor').classList.contains('hidden');
+  if (needShow) {
+    $('emptyState').classList.add('hidden');
+    $('editor').classList.remove('hidden');
+    // два RAF надёжнее одного — гарантирует, что layout применён
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   }
+
+  // ВАЖНО: порядок — сначала резолюция и layout, потом раскладка и рендер
+  updateCanvasResolution();
+  layoutCanvas();
   autoArrangePhotos();
   renderAll();
   renderThumbnails();
   syncUIFromState();
-  updateCanvasResolution();
-  layoutCanvas();
   pushHistory();
 }
 
@@ -917,16 +943,13 @@ function showEditor() {
   $('emptyState').classList.add('hidden');
   $('editor').classList.remove('hidden');
   updateCanvasResolution();
-  layoutCanvas();
-  renderAll();
   requestAnimationFrame(() => {
     layoutCanvas();
+    autoArrangePhotos();
     renderAll();
+    renderThumbnails();
+    syncUIFromState();
   });
-  setTimeout(() => {
-    layoutCanvas();
-    renderAll();
-  }, 120);
 }
 
 function showEmpty() {
@@ -934,7 +957,7 @@ function showEmpty() {
   $('emptyState').classList.remove('hidden');
 }
 
-/* ---------- UI: THUMBNAILS ---------- */
+/* ---------- UI: THUMBNAILS (canvas-рендер вместо img) ---------- */
 function renderThumbnails() {
   const wrap = $('thumbs');
   wrap.innerHTML = '';
@@ -943,11 +966,34 @@ function renderThumbnails() {
     div.className = 'thumb' + (p.id === state.selectedId ? ' selected' : '');
     div.dataset.id = p.id;
 
-    const img = document.createElement('img');
-    img.src = p.img.src;
-    img.draggable = false;
-    img.style.filter = FILTERS[p.filter] || '';
-    div.appendChild(img);
+    // Миниатюра через canvas (надёжнее, чем <img> с blob URL в WebView)
+    const tc = document.createElement('canvas');
+    const S = 66;
+    tc.width = S;
+    tc.height = S;
+    tc.style.width = '100%';
+    tc.style.height = '100%';
+    tc.style.display = 'block';
+    const tctx = tc.getContext('2d');
+    try {
+      const ir = (p.img.naturalWidth || p.img.width || 1) / (p.img.naturalHeight || p.img.height || 1);
+      let dw, dh;
+      if (ir > 1) { dh = S; dw = dh * ir; }
+      else { dw = S; dh = dw / ir; }
+      tctx.fillStyle = '#000';
+      tctx.fillRect(0, 0, S, S);
+      tctx.filter = FILTERS[p.filter] || 'none';
+      tctx.drawImage(p.img, (S - dw) / 2, (S - dh) / 2, dw, dh);
+      tctx.filter = 'none';
+      div.appendChild(tc);
+    } catch (e) {
+      // Аварийный fallback — img
+      const img = document.createElement('img');
+      img.src = p.img.src;
+      img.draggable = false;
+      img.style.filter = FILTERS[p.filter] || '';
+      div.appendChild(img);
+    }
 
     const del = document.createElement('button');
     del.type = 'button';
@@ -1168,10 +1214,8 @@ function init() {
   buildTemplateRow();
   buildFilterRow();
 
-  /* --- FILE INPUT (основные фото) --- */
   $('fileInput').addEventListener('change', (e) => addFiles(e.target.files));
 
-  /* --- FILE INPUT (PNG-рамка) --- */
   $('pngFrameInput').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     $('pngFrameInput').value = '';
@@ -1193,10 +1237,6 @@ function init() {
     }
   });
 
-  /* --- Кнопки "Выбрать фото", "＋", "PNG-рамка" — теперь <label for="...">,
-     нативный выбор файла работает без JS .click() --- */
-
-  /* --- THUMBNAILS (только выбор и удаление; кнопка + — это <label>) --- */
   $('thumbs').addEventListener('click', (e) => {
     const delId = e.target.dataset?.del;
     if (delId) {
@@ -1221,7 +1261,6 @@ function init() {
     }
   });
 
-  /* --- TOP ACTIONS --- */
   $('undoBtn').addEventListener('click', undo);
   $('redoBtn').addEventListener('click', redo);
   $('saveBtn').addEventListener('click', save);
@@ -1229,7 +1268,6 @@ function init() {
     applyTheme(state.theme === 'dark' ? 'light' : 'dark');
   });
 
-  /* --- TABS --- */
   document.querySelectorAll('.dock-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.dock-tab').forEach(t => t.classList.remove('active'));
@@ -1239,7 +1277,6 @@ function init() {
     });
   });
 
-  /* --- MODE SWITCH --- */
   document.querySelectorAll('.mode-btn').forEach(b => {
     b.addEventListener('click', () => {
       state.mode = b.dataset.mode;
@@ -1250,7 +1287,6 @@ function init() {
     });
   });
 
-  /* --- ASPECT --- */
   $('aspectGrid').addEventListener('click', (e) => {
     const b = e.target.closest('.aspect-btn');
     if (!b) return;
@@ -1263,7 +1299,6 @@ function init() {
     pushHistory();
   });
 
-  /* --- TEMPLATES --- */
   $('templateRow').addEventListener('click', (e) => {
     const b = e.target.closest('.tpl-btn');
     if (!b) return;
@@ -1275,7 +1310,6 @@ function init() {
     pushHistory();
   });
 
-  /* --- SLIDERS --- */
   $('gapSlider').addEventListener('input', (e) => {
     state.gap = +e.target.value;
     $('gapVal').textContent = state.gap;
@@ -1299,7 +1333,6 @@ function init() {
   });
   $('radiusSlider').addEventListener('change', pushHistory);
 
-  /* --- PHOTO CONTROLS --- */
   $('scaleSlider').addEventListener('input', (e) => {
     const p = selectedPhoto();
     if (!p) return;
@@ -1327,18 +1360,15 @@ function init() {
     if (b) setFilter(b.dataset.filter);
   });
 
-  /* --- CANVAS INTERACTION --- */
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
 
-  /* --- RESIZE --- */
   const ro = new ResizeObserver(() => { layoutCanvas(); });
   ro.observe($('canvasWrap'));
   window.addEventListener('orientationchange', () => setTimeout(layoutCanvas, 200));
 
-  /* --- PREVIEW MODAL --- */
   $('previewClose').addEventListener('click', () => $('previewModal').classList.add('hidden'));
 
   updateCanvasResolution();
