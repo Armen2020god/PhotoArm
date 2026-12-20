@@ -1,9 +1,11 @@
-// Поддержка работы в Telegram и в браузере
-const tg = window.Telegram?.WebApp || { ready(){}, expand(){}, initDataUnsafe: {} };
+// Поддержка Telegram и браузера
+const tg = window.Telegram?.WebApp || { ready(){}, expand(){}, close(){}, initDataUnsafe: {} };
 tg.ready();
 tg.expand();
 
-// Убираем старую кнопку сохранения в Диск/Таблицу, если она есть
+// ВСТАВЬ СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJhwG3fwgsII33ys_CMZKIjWnew83vrQjMnNobr0RglSsdALghyREhWr8bpjIS0TzQAw/exec";
+
 const sendBtn = document.getElementById('sendBtn');
 if (sendBtn) sendBtn.remove();
 
@@ -46,7 +48,7 @@ fileInput.addEventListener('change', async (e) => {
   schedulePreview();
 });
 
-// --- 2. Переключение режима / шаблона ---
+// --- 2. Режим и шаблоны ---
 document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', schedulePreview);
 });
@@ -67,7 +69,7 @@ templateList.addEventListener('click', (e) => {
   schedulePreview();
 });
 
-// --- 3. Загрузка своей PNG-рамки ---
+// --- 3. Своя PNG-рамка ---
 frameInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -78,7 +80,7 @@ frameInput.addEventListener('change', async (e) => {
   schedulePreview();
 });
 
-// --- 4. Планировщик предпросмотра ---
+// --- 4. Предпросмотр ---
 function schedulePreview() {
   if (!photoDataUrls.length) return;
   clearTimeout(renderTimer);
@@ -89,7 +91,6 @@ function schedulePreview() {
   }, 120);
 }
 
-// --- 5. Основная отрисовка ---
 async function renderPreview() {
   const mode = document.querySelector('input[name="mode"]:checked').value;
   const images = await Promise.all(photoDataUrls.map(loadImageFromSrc));
@@ -167,7 +168,6 @@ function drawCollageModeNoCrop(images) {
   }
 
   const rowLayouts = [];
-
   rows.forEach((row) => {
     if (row.length === 2) {
       const H = (innerW - gap) / (row[0].ratio + row[1].ratio);
@@ -182,10 +182,7 @@ function drawCollageModeNoCrop(images) {
       const r = row[0].ratio;
       let H = Math.min(innerW / r, 640);
       let w = H * r;
-      if (w > innerW) {
-        w = innerW;
-        H = w / r;
-      }
+      if (w > innerW) { w = innerW; H = w / r; }
       rowLayouts.push({
         H,
         items: [{ img: row[0].img, w, h: H, centered: true }]
@@ -194,14 +191,12 @@ function drawCollageModeNoCrop(images) {
   });
 
   const totalH = pad * 2 + rowLayouts.reduce((sum, r) => sum + r.H, 0) + gap * (rowLayouts.length - 1);
-
   canvas.width = W;
   canvas.height = Math.round(totalH);
 
   applyTemplateBackground(canvas.width, canvas.height);
 
   let y = pad;
-
   rowLayouts.forEach((row) => {
     let x = row.items[0].centered ? pad + (innerW - row.items[0].w) / 2 : pad;
 
@@ -221,7 +216,6 @@ function drawCollageModeNoCrop(images) {
 
       x += item.w + gap;
     });
-
     y += row.H + gap;
   });
 
@@ -238,7 +232,7 @@ function drawCollageModeNoCrop(images) {
   }
 }
 
-// --- Отрисовка со своей PNG-рамкой ---
+// --- Своя PNG-рамка ---
 async function drawWithCustomFrame(images, mode) {
   const maxSide = 1400;
   const scale = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
@@ -342,7 +336,7 @@ function drawCollageInsideBox(images, bx, by, bw, bh) {
   });
 }
 
-// --- Автопоиск прозрачного окна в PNG-рамке ---
+// --- Поиск прозрачного окна в PNG ---
 function detectTransparentHole(img) {
   const c = document.createElement('canvas');
   c.width = img.width;
@@ -395,7 +389,6 @@ function detectTransparentHole(img) {
   if (count > (w * h * 0.05)) {
     return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
   }
-
   return {
     x: Math.round(w * 0.08),
     y: Math.round(h * 0.08),
@@ -404,15 +397,8 @@ function detectTransparentHole(img) {
   };
 }
 
-// --- Вспомогательные функции ---
 function applyTemplateBackground(w, h) {
-  if (currentTemplate === 'gold') {
-    ctx.fillStyle = '#121212';
-  } else if (currentTemplate === 'film') {
-    ctx.fillStyle = '#101010';
-  } else {
-    ctx.fillStyle = '#ffffff';
-  }
+  ctx.fillStyle = currentTemplate === 'gold' || currentTemplate === 'film' ? '#121212' : '#ffffff';
   ctx.fillRect(0, 0, w, h);
 }
 
@@ -457,77 +443,14 @@ function roundRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// --- Загрузка фото во временное хранилище для получения https-ссылки ---
-async function uploadImage(blob, filename) {
-  // 1. Catbox
-  try {
-    const form = new FormData();
-    form.append('reqtype', 'fileupload');
-    form.append('fileToUpload', blob, filename);
-    const res = await fetch('https://catbox.moe/user/api.php', { method: 'POST', body: form });
-    if (res.ok) {
-      const text = (await res.text()).trim();
-      if (text.startsWith('https://')) return text;
-    }
-  } catch (e) {}
-
-  // 2. Uguu
-  try {
-    const form = new FormData();
-    form.append('files[]', blob, filename);
-    const res = await fetch('https://uguu.se/upload?output=text', { method: 'POST', body: form });
-    if (res.ok) {
-      const text = (await res.text()).trim();
-      if (text.startsWith('https://')) return text;
-    }
-  } catch (e) {}
-
-  // 3. Tmpfiles
-  try {
-    const form = new FormData();
-    form.append('file', blob, filename);
-    const res = await fetch('https://tmpfiles.org/api/v1/upload', { method: 'POST', body: form });
-    if (res.ok) {
-      const j = await res.json();
-      if (j && j.data && j.data.url) {
-        return j.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
-      }
-    }
-  } catch (e) {}
-
-  return null;
-}
-
-// --- Копирование PNG в буфер обмена ---
-function copyCanvasPngToClipboard() {
-  return new Promise((resolve) => {
-    canvas.toBlob(async (blob) => {
-      try {
-        if (navigator.clipboard && window.ClipboardItem) {
-          const item = new ClipboardItem({ 'image/png': blob });
-          await navigator.clipboard.write([item]);
-          resolve(true);
-        } else {
-          resolve(false);
-        }
-      } catch (e) {
-        resolve(false);
-      }
-    }, 'image/png');
-  });
-}
-
-// --- Нажатие на главную кнопку "Скачать фото" ---
+// --- Нажатие "Скачать фото" → открывает окно с 2 кнопками ---
 downloadBtn.addEventListener('click', () => {
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
-  const blob = dataUrlToBlob(dataUrl);
-  const filename = `photo_${Date.now()}.jpg`;
-
-  showActionModal(dataUrl, blob, filename);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  showSaveModal(dataUrl);
 });
 
-// --- Модальное окно с раздельными кнопками ---
-function showActionModal(dataUrl, blob, filename) {
+// --- Модальное окно: только "Сохранить в галерею" и "Закрыть" ---
+function showSaveModal(dataUrl) {
   let modal = document.getElementById('saveModalOverlay');
   if (modal) modal.remove();
 
@@ -535,163 +458,94 @@ function showActionModal(dataUrl, blob, filename) {
   modal.id = 'saveModalOverlay';
   modal.style.cssText = `
     position: fixed; inset: 0; z-index: 99999;
-    background: rgba(0,0,0,0.9);
+    background: rgba(0,0,0,0.92);
     display: flex; flex-direction: column;
-    align-items: center; justify-content: flex-start;
+    align-items: center; justify-content: center;
     padding: 16px; box-sizing: border-box;
     font-family: -apple-system, BlinkMacSystemFont, sans-serif;
     color: #fff; overflow-y: auto;
   `;
 
   modal.innerHTML = `
-    <div style="font-size:18px; font-weight:700; margin:6px 0 4px; text-align:center;">
+    <div style="font-size:18px; font-weight:700; margin-bottom:8px; text-align:center;">
       Фото готово!
     </div>
-    <div id="modalStatus" style="font-size:13px; color:#b8d8ff; text-align:center; max-width:360px; margin-bottom:10px;">
-      Подготавливаю ссылку для сохранения...
+    <div id="modalStatus" style="font-size:13px; color:#b8d8ff; text-align:center; max-width:350px; margin-bottom:12px;">
+      Нажми «Сохранить в галерею» — фото придёт в чат с ботом, где его можно сохранить в галерею.
     </div>
     <img src="${dataUrl}" style="
-      max-width:100%; max-height:44vh; border-radius:12px;
+      max-width:100%; max-height:55vh; border-radius:12px;
       box-shadow: 0 6px 24px rgba(0,0,0,0.6);
       -webkit-touch-callout: default;
       user-select: auto;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
     ">
-    <button id="savePhoneBtn" class="modal-btn" style="background:#2ea6ff;">💾 Сохранить на телефон</button>
-    <button id="shareBtn" class="modal-btn" style="background:#22c55e;">📤 Поделиться</button>
-    <button id="copyBtn" class="modal-btn" style="background:#7c3aed;">📋 Копировать фото</button>
-    <button id="openBrowserBtn" class="modal-btn" style="background:#475569;">🌐 Открыть в браузере</button>
-    <button id="closeModalBtn" class="modal-btn" style="background:#222; margin-top:6px;">Закрыть</button>
-  `;
+    <button id="saveGalleryBtn" style="
+      width:100%; max-width:350px; padding:15px; margin-bottom:10px;
+      background:#2ea6ff; color:#fff; border:none; border-radius:14px;
+      font-size:16px; font-weight:700;
+    ">💾 Сохранить в галерею</button>
 
-  // Общие стили для кнопок
-  const style = document.createElement('style');
-  style.textContent = `
-    .modal-btn {
-      width: 100%; max-width: 360px; padding: 14px;
-      margin-bottom: 10px; border: none; border-radius: 12px;
-      color: #fff; font-size: 16px; font-weight: 600;
-      cursor: pointer;
-    }
-    .modal-btn:disabled { opacity: 0.55; }
+    <button id="closeModalBtn" style="
+      width:100%; max-width:350px; padding:14px;
+      background:#2b2b2b; color:#fff; border:none; border-radius:14px;
+      font-size:16px; font-weight:600;
+    ">Закрыть</button>
   `;
-  document.head.appendChild(style);
 
   document.body.appendChild(modal);
 
   const modalStatus = document.getElementById('modalStatus');
-  const savePhoneBtn = document.getElementById('savePhoneBtn');
-  const shareBtn = document.getElementById('shareBtn');
-  const copyBtn = document.getElementById('copyBtn');
-  const openBrowserBtn = document.getElementById('openBrowserBtn');
+  const saveGalleryBtn = document.getElementById('saveGalleryBtn');
   const closeModalBtn = document.getElementById('closeModalBtn');
 
-  let uploadedUrl = null;
-  const uploadPromise = uploadImage(blob, filename).then(url => {
-    uploadedUrl = url;
-    if (url) {
-      modalStatus.textContent = "Ссылка готова. Выбери нужное действие.";
-    } else {
-      modalStatus.textContent = "Не удалось загрузить ссылку. Попробуй «Копировать фото» или «Открыть в браузере».";
-    }
-    return url;
-  });
+  saveGalleryBtn.addEventListener('click', async () => {
+    saveGalleryBtn.disabled = true;
+    saveGalleryBtn.textContent = "Отправляю в чат...";
 
-  async function ensureUrl() {
-    if (uploadedUrl) return uploadedUrl;
-    modalStatus.textContent = "Жду загрузку ссылки...";
-    return await uploadPromise;
-  }
+    const chatId = tg.initDataUnsafe?.user?.id;
 
-  // 1. Сохранить на телефон
-  savePhoneBtn.addEventListener('click', async () => {
-    modalStatus.textContent = "Готовлю скачивание...";
-    const url = await ensureUrl();
-    if (!url) {
-      modalStatus.textContent = "Нет прямой ссылки. Нажми «Открыть в браузере» и сохрани фото там.";
-      return;
-    }
-
-    if (typeof tg.downloadFile === 'function') {
+    if (!SCRIPT_URL.includes("ВСТАВЬ") && chatId) {
       try {
-        tg.downloadFile({ url: url, file_name: filename });
-        modalStatus.textContent = "Скачивание запущено! Проверь папку «Загрузки» или уведомления Telegram.";
-        return;
-      } catch (e) {}
-    }
-
-    // Резерв
-    modalStatus.textContent = "Открываю фото в браузере для сохранения...";
-    if (typeof tg.openLink === 'function') tg.openLink(url);
-    else window.open(url, '_blank');
-  });
-
-  // 2. Поделиться
-  shareBtn.addEventListener('click', async () => {
-    modalStatus.textContent = "Готовлю отправку...";
-    const url = await ensureUrl();
-    if (!url) {
-      modalStatus.textContent = "Не удалось получить ссылку. Скопируй фото и вставь в чат вручную.";
-      return;
-    }
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: 'Моё фото',
-          text: 'Фото из PhotoArm',
-          url: url
+        const res = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ chatId: chatId, image: dataUrl })
         });
-        modalStatus.textContent = "Меню «Поделиться» открыто.";
+        const json = await res.json();
+
+        if (json.status === "ok") {
+          modalStatus.textContent = "Фото отправлено в чат бота! Закрываю окно...";
+          saveGalleryBtn.textContent = "Отправлено ✓";
+          setTimeout(() => tg.close(), 900);
+          return;
+        } else {
+          modalStatus.textContent = "Ошибка бота: " + (json.message || "неизвестно");
+        }
+      } catch (err) {
+        modalStatus.textContent = "Сервер не ответил. Пробую запасной способ...";
+      }
+    }
+
+    // Запасной способ, если Apps Script не настроен / не ответил
+    try {
+      const blob = dataUrlToBlob(dataUrl);
+      const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Моё фото' });
+        modalStatus.textContent = "Открыто меню «Поделиться» — выбери галерею или «Фото».";
+        saveGalleryBtn.disabled = false;
+        saveGalleryBtn.textContent = "💾 Сохранить в галерею";
         return;
-      } catch (e) {}
-    }
+      }
+    } catch (e) {}
 
-    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent('Моё фото из PhotoArm')}`;
-    if (typeof tg.openTelegramLink === 'function') {
-      tg.openTelegramLink(shareUrl);
-    } else if (typeof tg.openLink === 'function') {
-      tg.openLink(shareUrl);
-    } else {
-      window.open(shareUrl, '_blank');
-    }
-    modalStatus.textContent = "Открыто меню пересылки Telegram. Выбери чат или «Избранное».";
+    modalStatus.textContent = "Нажми и удерживай фото выше → «Сохранить изображение».";
+    saveGalleryBtn.disabled = false;
+    saveGalleryBtn.textContent = "💾 Сохранить в галерею";
   });
 
-  // 3. Копировать фото
-  copyBtn.addEventListener('click', async () => {
-    modalStatus.textContent = "Копирую фото в буфер обмена...";
-    const ok = await copyCanvasPngToClipboard();
-    if (ok) {
-      modalStatus.textContent = "Фото скопировано! Вставь его в чат Telegram (удерживай поле ввода → Вставить).";
-      return;
-    }
-
-    const url = await ensureUrl();
-    if (url) {
-      try {
-        await navigator.clipboard.writeText(url);
-        modalStatus.textContent = "Ссылка на фото скопирована в буфер обмена!";
-        return;
-      } catch (e) {}
-    }
-    modalStatus.textContent = "Копирование не поддерживается на этом устройстве. Используй «Открыть в браузере».";
-  });
-
-  // 4. Открыть в браузере
-  openBrowserBtn.addEventListener('click', async () => {
-    modalStatus.textContent = "Готовлю ссылку...";
-    const url = await ensureUrl();
-    if (!url) {
-      modalStatus.textContent = "Не удалось получить ссылку.";
-      return;
-    }
-    if (typeof tg.openLink === 'function') tg.openLink(url);
-    else window.open(url, '_blank');
-    modalStatus.textContent = "Фото открыто в браузере — нажми и удерживай его для сохранения.";
-  });
-
-  // 5. Закрыть
   closeModalBtn.addEventListener('click', () => {
     modal.remove();
   });
@@ -703,13 +557,10 @@ function dataUrlToBlob(dataUrl) {
   const bstr = atob(parts[1]);
   const n = bstr.length;
   const u8arr = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    u8arr[i] = bstr.charCodeAt(i);
-  }
+  for (let i = 0; i < n; i++) u8arr[i] = bstr.charCodeAt(i);
   return new Blob([u8arr], { type: mime });
 }
 
-// --- Утилиты чтения файлов ---
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
