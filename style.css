@@ -55,7 +55,6 @@ html, body {
   padding: 18px 16px calc(36px + env(safe-area-inset-bottom));
 }
 
-/* Шапка */
 .header {
   display: flex;
   align-items: center;
@@ -90,15 +89,9 @@ html, body {
   transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease;
 }
 
-.theme-toggle:active {
-  transform: scale(0.94);
-}
+.theme-toggle:active { transform: scale(0.94); }
+.theme-icon { line-height: 1; }
 
-.theme-icon {
-  line-height: 1;
-}
-
-/* Карточки */
 .card {
   background: var(--surface);
   border-radius: var(--radius);
@@ -118,9 +111,7 @@ html, body {
   margin-bottom: 12px;
 }
 
-.hidden {
-  display: none !important;
-}
+.hidden { display: none !important; }
 
 /* Загрузка фото */
 .upload-box {
@@ -137,13 +128,8 @@ html, body {
   transition: border-color 0.2s, background 0.2s;
 }
 
-.upload-box:active {
-  border-color: var(--text);
-}
-
-.upload-box input {
-  display: none;
-}
+.upload-box:active { border-color: var(--text); }
+.upload-box input { display: none; }
 
 .upload-plus {
   width: 38px;
@@ -165,6 +151,7 @@ html, body {
   color: var(--text);
 }
 
+/* Миниатюры с удалением и выбором */
 .thumbs {
   display: flex;
   gap: 8px;
@@ -172,16 +159,46 @@ html, body {
   margin-top: 12px;
 }
 
-.thumbs:empty {
-  display: none;
+.thumbs:empty { display: none; }
+
+.thumb-item {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  background: var(--surface-2);
+  transition: border-color 0.2s, transform 0.15s;
 }
 
-.thumbs img {
-  width: 64px;
-  height: 64px;
+.thumb-item.active {
+  border-color: #2ea6ff;
+}
+
+.thumb-item img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  display: block;
+}
+
+.thumb-del {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
 }
 
 /* Сегментированный переключатель */
@@ -229,9 +246,7 @@ html, body {
   scrollbar-width: none;
 }
 
-.templates::-webkit-scrollbar {
-  display: none;
-}
+.templates::-webkit-scrollbar { display: none; }
 
 .tpl-btn {
   flex: 0 0 auto;
@@ -251,7 +266,6 @@ html, body {
   border-color: var(--accent);
 }
 
-/* Своя PNG рамка */
 .custom-frame {
   margin-top: 12px;
   padding-top: 12px;
@@ -269,21 +283,18 @@ html, body {
   cursor: pointer;
 }
 
-.custom-upload input {
-  display: none;
-}
+.custom-upload input { display: none; }
 
 .hint {
   font-size: 12px;
   color: var(--muted);
   margin-top: 8px;
   text-align: center;
+  line-height: 1.35;
 }
 
-/* Минималистичный предпросмотр */
-.preview-card {
-  padding-bottom: 14px;
-}
+/* Предпросмотр */
+.preview-card { padding-bottom: 14px; }
 
 .canvas-wrap {
   background: var(--stage);
@@ -292,18 +303,124 @@ html, body {
   padding: 12px;
   display: flex;
   justify-content: center;
-  align-items: center;
+  align-items: flex-start;
   min-height: 220px;
   transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
-#resultCanvas {
+.canvas-stack {
+  position: relative;
+  display: inline-block;
   max-width: 100%;
-  max-height: 56vh;
+  line-height: 0;
+}
+
+#resultCanvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
   border-radius: 10px;
   box-shadow: var(--canvas-shadow);
   border: 1px solid var(--canvas-border);
   background: #ffffff;
+}
+
+#overlayCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* Панель редактирования выбранного фото */
+.photo-editor {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.photo-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.selected-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.mini-btn {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.size-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.step-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+#sizeSlider {
+  flex: 1;
+  accent-color: var(--accent);
+  height: 28px;
+}
+
+.size-value {
+  width: 46px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.order-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.order-btn {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.order-btn:active,
+.mini-btn:active,
+.step-btn:active {
+  opacity: 0.75;
 }
 
 /* Главная кнопка */
@@ -413,9 +530,7 @@ html, body {
   margin-bottom: 8px;
 }
 
-.save-btn-primary:disabled {
-  opacity: 0.6;
-}
+.save-btn-primary:disabled { opacity: 0.6; }
 
 .save-btn-secondary {
   width: 100%;
