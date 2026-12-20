@@ -1,1 +1,4 @@
-
+body { font-family: sans-serif; padding: 15px; background: #f5f5f5; }
+#preview img { width: 70px; height: 70px; object-fit: cover; margin: 5px; border-radius: 8px; }
+button { padding: 12px 20px; font-size: 16px; margin-top: 15px; border: none; border-radius: 10px; background: #2ea6ff; color: white; }
+canvas { margin-top: 15px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
