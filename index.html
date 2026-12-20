@@ -1,107 +1,184 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="light">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#f4f4f6">
-  <title>Photo Studio</title>
-  <link rel="stylesheet" href="style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>PhotoArm — Photo Studio</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="app">
-    <header class="header">
-      <div class="header-text">
-        <div class="brand">PHOTO STUDIO</div>
-        <div class="subtitle">Рамки и коллажи</div>
-      </div>
-      <button id="themeToggle" class="theme-toggle" aria-label="Сменить тему">
-        <span id="themeIcon" class="theme-icon">☾</span>
+
+  <!-- ===== EMPTY STATE ===== -->
+  <section id="emptyState" class="empty-state">
+    <div class="empty-inner">
+      <div class="logo-big">📸</div>
+      <h1>PhotoArm</h1>
+      <p class="empty-sub">Соберите коллаж из 1–15 фото. Рамки, фильтры, адаптивный контур — всё на месте.</p>
+      <button id="emptyUploadBtn" class="btn btn-primary btn-lg">
+        <span>＋</span> Выбрать фото
       </button>
+      <div class="empty-preview">
+        <div class="preview-card"><div class="pc-grid pc-1"></div><span>Коллаж</span></div>
+        <div class="preview-card"><div class="pc-frame"></div><span>Рамка</span></div>
+        <div class="preview-card"><div class="pc-png"></div><span>Своя PNG</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== EDITOR ===== -->
+  <section id="editor" class="editor hidden">
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <div class="tb-left">
+        <span class="tb-logo">📸</span>
+        <span class="tb-counter" id="photoCounter">0/15</span>
+      </div>
+      <div class="tb-actions">
+        <button class="icon-btn" id="undoBtn" title="Отменить" disabled>↶</button>
+        <button class="icon-btn" id="redoBtn" title="Повторить" disabled>↷</button>
+        <button class="icon-btn" id="addPhotoBtn" title="Добавить фото">＋</button>
+        <button class="icon-btn" id="themeBtn" title="Тема">🌗</button>
+        <button class="btn btn-primary btn-sm" id="saveBtn">Готово</button>
+      </div>
     </header>
 
-    <section class="card upload-card">
-      <div class="section-label">01 · Фотографии (до 15)</div>
-      <label class="upload-box">
-        <input type="file" id="fileInput" accept="image/*" multiple>
-        <span class="upload-plus">+</span>
-        <span class="upload-text">Выбрать 1–15 фото</span>
-      </label>
-      <div id="previewThumbs" class="thumbs"></div>
-    </section>
+    <!-- CANVAS PREVIEW -->
+    <div class="canvas-area" id="canvasArea">
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="canvas"></canvas>
+      </div>
+    </div>
 
-    <div id="editorPanel" class="hidden">
-      <section class="card">
-        <div class="section-label">02 · Формат</div>
-        <div class="segment">
-          <label class="segment-item">
-            <input type="radio" name="mode" value="frame" checked>
-            <span>В одну рамку</span>
-          </label>
-          <label class="segment-item">
-            <input type="radio" name="mode" value="collage">
-            <span>Коллаж</span>
-          </label>
-        </div>
+    <!-- THUMBNAILS STRIP -->
+    <div class="thumbs-strip" id="thumbsStrip">
+      <div class="thumbs" id="thumbs"></div>
+    </div>
 
-        <div class="section-label" style="margin-top:18px;">03 · Шаблон</div>
-        <div class="templates" id="templateList">
-          <button class="tpl-btn active" data-tpl="polaroid">Polaroid</button>
-          <button class="tpl-btn" data-tpl="gold">Gold</button>
-          <button class="tpl-btn" data-tpl="film">Film</button>
-          <button class="tpl-btn" data-tpl="blur">Blur</button>
-          <button class="tpl-btn" data-tpl="custom">Своя PNG</button>
-        </div>
+    <!-- BOTTOM DOCK -->
+    <nav class="dock">
+      <div class="dock-tabs">
+        <button class="dock-tab active" data-tab="layout">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+          <span>Макет</span>
+        </button>
+        <button class="dock-tab" data-tab="style">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+          <span>Рамка</span>
+        </button>
+        <button class="dock-tab" data-tab="photo">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5"/></svg>
+          <span>Фото</span>
+        </button>
+      </div>
 
-        <div id="customFrameBox" class="custom-frame hidden">
-          <label class="custom-upload">
-            <input type="file" id="frameInput" accept="image/png">
-            <span>Загрузить PNG-рамку</span>
-          </label>
-          <div id="frameStatus" class="hint">PNG не выбран</div>
-        </div>
-      </section>
-
-      <section class="card preview-card">
-        <div class="section-label">04 · Предпросмотр и редактор</div>
-        <div class="canvas-wrap">
-          <div class="canvas-stack">
-            <canvas id="resultCanvas"></canvas>
-            <canvas id="overlayCanvas"></canvas>
+      <div class="dock-panels">
+        <!-- LAYOUT PANEL -->
+        <div class="dock-panel active" data-panel="layout">
+          <div class="panel-row">
+            <div class="panel-label">Режим</div>
+            <div class="mode-switch" id="modeSwitch">
+              <button class="mode-btn" data-mode="frame">В одну рамку</button>
+              <button class="mode-btn" data-mode="collage">Коллаж</button>
+            </div>
+          </div>
+          <div class="panel-row">
+            <div class="panel-label">Пропорции холста</div>
+            <div class="aspect-grid" id="aspectGrid"></div>
           </div>
         </div>
 
-        <div id="photoEditor" class="photo-editor hidden">
-          <div class="photo-editor-head">
-            <span id="selectedLabel" class="selected-label">Фото №1</span>
-            <button id="resetPhotoBtn" class="mini-btn" type="button">↺ Сброс</button>
+        <!-- STYLE PANEL -->
+        <div class="dock-panel" data-panel="style">
+          <div class="panel-row">
+            <div class="panel-label">Шаблон</div>
+            <div class="template-row" id="templateRow"></div>
           </div>
-
-          <div class="size-row">
-            <button id="sizeMinusBtn" class="step-btn" type="button" aria-label="Уменьшить">−</button>
-            <input type="range" id="sizeSlider" min="30" max="250" step="5" value="100">
-            <button id="sizePlusBtn" class="step-btn" type="button" aria-label="Увеличить">+</button>
-            <span id="sizeValue" class="size-value">100%</span>
+          <div class="panel-row">
+            <label class="slider-row">
+              <span>Отступ (gap)</span>
+              <input type="range" id="gapSlider" min="0" max="40" value="10">
+              <b id="gapVal">10</b>
+            </label>
           </div>
-
-          <div class="tool-grid">
-            <button id="swapModeBtn" class="tool-btn" type="button">⇄ Поменять местами</button>
-            <button id="autoLayoutBtn" class="tool-btn" type="button">Авто-сетка</button>
-            <button id="layerUpBtn" class="tool-btn" type="button">Слой ↑</button>
-            <button id="layerDownBtn" class="tool-btn" type="button">Слой ↓</button>
+          <div class="panel-row">
+            <label class="slider-row">
+              <span>Поля (padding)</span>
+              <input type="range" id="paddingSlider" min="0" max="80" value="24">
+              <b id="paddingVal">24</b>
+            </label>
           </div>
-
-          <div id="editorHint" class="hint">
-            Перетаскивай фото свободно по полю. Рядом с другими они примагничиваются, а рамка сама подстроится под расположение.
+          <div class="panel-row">
+            <label class="slider-row">
+              <span>Скругление</span>
+              <input type="range" id="radiusSlider" min="0" max="60" value="8">
+              <b id="radiusVal">8</b>
+            </label>
+          </div>
+          <div class="panel-row" id="customFrameRow" style="display:none">
+            <button class="btn btn-outline btn-sm" id="loadPngBtn">Загрузить PNG-рамку</button>
+            <span class="hint" id="pngFrameName"></span>
           </div>
         </div>
 
-        <div id="statusMsg" class="status-text"></div>
-      </section>
+        <!-- PHOTO PANEL -->
+        <div class="dock-panel" data-panel="photo">
+          <div id="photoPanelEmpty" class="panel-empty">Выберите фото на холсте или в ленте</div>
+          <div id="photoPanelControls" style="display:none">
+            <div class="panel-row">
+              <label class="slider-row">
+                <span>Масштаб</span>
+                <input type="range" id="scaleSlider" min="30" max="300" value="100">
+                <b id="scaleVal">100%</b>
+              </label>
+            </div>
+            <div class="panel-row">
+              <label class="slider-row">
+                <span>Поворот</span>
+                <input type="range" id="rotSlider" min="-180" max="180" value="0">
+                <b id="rotVal">0°</b>
+              </label>
+            </div>
+            <div class="panel-row">
+              <div class="btn-row">
+                <button class="chip" data-act="rot-90">↺ 90°</button>
+                <button class="chip" data-act="rot+90">↻ 90°</button>
+                <button class="chip" data-act="flip">⇄ Отразить</button>
+                <button class="chip" data-act="layer-up">↑ Слой</button>
+                <button class="chip" data-act="layer-down">↓ Слой</button>
+                <button class="chip" data-act="swap">⇆ Обмен</button>
+                <button class="chip" data-act="fit-toggle" id="fitChip">Cover</button>
+              </div>
+            </div>
+            <div class="panel-row">
+              <div class="panel-label">Фильтр</div>
+              <div class="filter-row" id="filterRow"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </nav>
+  </section>
 
-      <button id="downloadBtn" class="primary-btn" type="button">Сохранить фото</button>
+  <!-- ===== HIDDEN INPUTS ===== -->
+  <input type="file" id="fileInput" accept="image/*" multiple hidden>
+  <input type="file" id="pngFrameInput" accept="image/png" hidden>
+
+  <!-- ===== PREVIEW MODAL (fallback) ===== -->
+  <div class="modal hidden" id="previewModal">
+    <div class="modal-content">
+      <h3>Готово!</h3>
+      <p class="modal-sub">Нажмите и удерживайте на изображении, чтобы сохранить</p>
+      <img id="previewImg" alt="preview">
+      <div class="modal-actions">
+        <button class="btn btn-outline" id="previewClose">Закрыть</button>
+        <button class="btn btn-primary" id="previewShare">Поделиться</button>
+      </div>
     </div>
   </div>
+
+  <div class="toast hidden" id="toast"></div>
 
   <script src="app.js"></script>
 </body>
