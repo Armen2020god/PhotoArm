@@ -3,8 +3,9 @@ const tg = window.Telegram?.WebApp || { ready(){}, expand(){}, initDataUnsafe: {
 tg.ready();
 tg.expand();
 
-// ВСТАВЬ СЮДА СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
-const SCRIPT_URL = "ВСТАВЬ_СЮДА_ТВОЙ_URL_/exec";
+// Сразу убираем кнопку сохранения в Диск/Таблицу
+const sendBtn = document.getElementById('sendBtn');
+if (sendBtn) sendBtn.remove();
 
 const fileInput = document.getElementById('fileInput');
 const frameInput = document.getElementById('frameInput');
@@ -16,7 +17,6 @@ const frameStatus = document.getElementById('frameStatus');
 const canvas = document.getElementById('resultCanvas');
 const ctx = canvas.getContext('2d');
 const downloadBtn = document.getElementById('downloadBtn');
-const sendBtn = document.getElementById('sendBtn');
 const statusMsg = document.getElementById('statusMsg');
 
 let photoDataUrls = [];
@@ -95,7 +95,6 @@ async function renderPreview() {
   const images = await Promise.all(photoDataUrls.map(loadImageFromSrc));
   if (!images.length) return;
 
-  // Если выбрана своя PNG-рамка — рисуем фото внутрь её прозрачного окна
   if (currentTemplate === 'custom' && customFrameImg) {
     await drawWithCustomFrame(images, mode);
     return;
@@ -117,11 +116,9 @@ function drawFrameModeNoCrop(images) {
   let innerW = 780;
   const ratios = images.map(img => img.width / img.height);
 
-  // Высота каждого фото при ширине innerW
   let heights = ratios.map(r => innerW / r);
   let totalInnerH = heights.reduce((a, b) => a + b, 0) + gap * (images.length - 1);
 
-  // Ограничиваем общую высоту, чтобы фото не было гигантским, но сохраняем пропорции всех
   const MAX_INNER_H = 1750;
   let scale = 1;
   if (totalInnerH > MAX_INNER_H) {
@@ -144,7 +141,6 @@ function drawFrameModeNoCrop(images) {
     ctx.save();
     roundRectPath(ctx, border, y, w, h, 12);
     ctx.clip();
-    // Рисуем целиком, без обрезки
     ctx.drawImage(img, border, y, w, h);
     ctx.restore();
 
@@ -154,7 +150,7 @@ function drawFrameModeNoCrop(images) {
   drawBuiltinOverlay(canvas.width, canvas.height, border, innerW, totalInnerH, bottomExtra);
 }
 
-// --- Режим "Коллаж" без обрезки (Justified Gallery) ---
+// --- Режим "Коллаж" без обрезки ---
 function drawCollageModeNoCrop(images) {
   const W = 1080;
   const pad = 30;
@@ -162,7 +158,6 @@ function drawCollageModeNoCrop(images) {
   const innerW = W - pad * 2;
   const ratios = images.map(img => img.width / img.height);
 
-  // Разбиваем на строки: по 2 фото, последнее может быть одно
   const rows = [];
   for (let i = 0; i < images.length; i += 2) {
     rows.push(images.slice(i, i + 2).map((img, idx) => ({
@@ -175,7 +170,6 @@ function drawCollageModeNoCrop(images) {
 
   rows.forEach((row) => {
     if (row.length === 2) {
-      // Оба фото в одной строке: одна высота, суммарная ширина = innerW
       const H = (innerW - gap) / (row[0].ratio + row[1].ratio);
       rowLayouts.push({
         H,
@@ -185,7 +179,6 @@ function drawCollageModeNoCrop(images) {
         ]
       });
     } else {
-      // Одно фото в строке: центрируем, ограничиваем высоту
       const r = row[0].ratio;
       let H = Math.min(innerW / r, 640);
       let w = H * r;
@@ -209,23 +202,16 @@ function drawCollageModeNoCrop(images) {
 
   let y = pad;
 
-  rowLayouts.forEach((row, rowIndex) => {
-    let x;
-    if (row.items[0].centered) {
-      x = pad + (innerW - row.items[0].w) / 2;
-    } else {
-      x = pad;
-    }
+  rowLayouts.forEach((row) => {
+    let x = row.items[0].centered ? pad + (innerW - row.items[0].w) / 2 : pad;
 
-    row.items.forEach((item, idx) => {
+    row.items.forEach((item) => {
       ctx.save();
       roundRectPath(ctx, x, y, item.w, item.h, 14);
       ctx.clip();
-      // Рисуем фото целиком по его пропорциям — без обрезки!
       ctx.drawImage(item.img, x, y, item.w, item.h);
       ctx.restore();
 
-      // Обводка ячейки
       ctx.save();
       roundRectPath(ctx, x, y, item.w, item.h, 14);
       ctx.lineWidth = 3;
@@ -252,7 +238,7 @@ function drawCollageModeNoCrop(images) {
   }
 }
 
-// --- Отрисовка со своей PNG-рамкой (без обрезки) ---
+// --- Отрисовка со своей PNG-рамкой ---
 async function drawWithCustomFrame(images, mode) {
   const maxSide = 1400;
   const scale = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
@@ -260,7 +246,6 @@ async function drawWithCustomFrame(images, mode) {
   canvas.width = Math.round(customFrameImg.width * scale);
   canvas.height = Math.round(customFrameImg.height * scale);
 
-  // Белый фон под прозрачными местами (для JPEG)
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -277,7 +262,6 @@ async function drawWithCustomFrame(images, mode) {
   const hh = Math.round(hole.h * scale);
 
   if (mode === 'frame') {
-    // Вертикальная стопка внутри окна PNG-рамки
     const gap = 8;
     const ratios = images.map(img => img.width / img.height);
     let totalNatH = ratios.reduce((sum, r) => sum + hw / r, 0) + gap * (images.length - 1);
@@ -296,11 +280,9 @@ async function drawWithCustomFrame(images, mode) {
       curY += h + gap * fitScale;
     });
   } else {
-    // Коллаж внутри окна PNG-рамки
     drawCollageInsideBox(images, hx, hy, hw, hh);
   }
 
-  // Накладываем саму PNG-рамку поверх
   ctx.drawImage(customFrameImg, 0, 0, canvas.width, canvas.height);
 }
 
@@ -372,7 +354,6 @@ function detectTransparentHole(img) {
   const data = x.getImageData(0, 0, w, h).data;
   const alphaAt = (px, py) => data[(py * w + px) * 4 + 3];
 
-  // Заливка с краёв: помечаем внешнюю прозрачность
   const outside = new Uint8Array(w * h);
   const queue = [];
   const push = (px, py) => {
@@ -397,7 +378,6 @@ function detectTransparentHole(img) {
     if (py < h - 1) push(px, py + 1);
   }
 
-  // Ищем внутренние прозрачные пиксели (не снаружи)
   let minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
   for (let py = 0; py < h; py++) {
     for (let px = 0; px < w; px++) {
@@ -416,7 +396,6 @@ function detectTransparentHole(img) {
     return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
   }
 
-  // Если окно не найдено — берём отступ 8% от краёв
   return {
     x: Math.round(w * 0.08),
     y: Math.round(h * 0.08),
@@ -478,50 +457,125 @@ function roundRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// --- Кнопки скачивания и сохранения ---
+// --- Скачивание фото на телефон ---
 downloadBtn.addEventListener('click', () => {
-  const a = document.createElement('a');
-  a.href = canvas.toDataURL('image/jpeg', 0.92);
-  a.download = `photo_${Date.now()}.jpg`;
-  a.click();
-  statusMsg.textContent = "Фото скачано на телефон.";
-});
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+  const filename = `photo_${Date.now()}.jpg`;
+  const blob = dataUrlToBlob(dataUrl);
+  const file = new File([blob], filename, { type: 'image/jpeg' });
+  const blobUrl = URL.createObjectURL(blob);
 
-sendBtn.addEventListener('click', async () => {
-  if (SCRIPT_URL.includes("ВСТАВЬ_СЮДА")) {
-    statusMsg.textContent = "Сначала укажи SCRIPT_URL в app.js!";
-    return;
+  // Способ 1: нативное скачивание Telegram (Bot API 8.0+)
+  let tgStarted = false;
+  if (typeof tg.downloadFile === 'function') {
+    try {
+      tg.downloadFile({ url: dataUrl, file_name: filename });
+      tgStarted = true;
+    } catch (e) {}
   }
 
-  sendBtn.disabled = true;
-  sendBtn.textContent = "Сохраняю...";
-
+  // Способ 2: скачивание через Blob-ссылку
   try {
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-    const res = await fetch(SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        userId: tg.initDataUnsafe?.user?.id || "anon",
-        mode: document.querySelector('input[name="mode"]:checked').value + ":" + currentTemplate,
-        image: dataUrl
-      })
-    });
-    const json = await res.json();
-    if (json.status === "ok") {
-      statusMsg.textContent = json.url
-        ? "Сохранено! Ссылка: " + json.url
-        : "Сохранено в таблицу!";
-    } else {
-      statusMsg.textContent = "Ошибка сервера: " + (json.message || "неизвестно");
-    }
-  } catch (err) {
-    statusMsg.textContent = "Не удалось отправить на сервер, но можно скачать кнопкой выше.";
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    }, 10000);
+  } catch (e) {}
+
+  statusMsg.textContent = tgStarted
+    ? "Запрос на скачивание отправлен. Если файл не появился — сохрани фото из окна ниже."
+    : "Сохрани фото из окна ниже (долгое нажатие или кнопка «Поделиться»).";
+
+  showSaveModal(dataUrl, file, filename);
+});
+
+function showSaveModal(dataUrl, file, filename) {
+  let modal = document.getElementById('saveModalOverlay');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'saveModalOverlay';
+    modal.style.cssText = `
+      position: fixed; inset: 0; z-index: 99999;
+      background: rgba(0,0,0,0.88);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 16px; box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #fff; overflow-y: auto;
+    `;
+    document.body.appendChild(modal);
   }
 
-  sendBtn.disabled = false;
-  sendBtn.textContent = "☁️ Сохранить в Диск/Таблицу";
-});
+  modal.innerHTML = `
+    <div style="font-size:18px; font-weight:700; margin-bottom:8px; text-align:center;">
+      Фото готово!
+    </div>
+    <div style="font-size:13px; color:#ccc; text-align:center; max-width:340px; margin-bottom:10px;">
+      Если файл не сохранился сам — <b>нажми и удерживай фото ниже</b> и выбери «Сохранить изображение», либо нажми кнопку «Поделиться / Сохранить».
+    </div>
+    <img id="saveModalImg" src="${dataUrl}" style="
+      max-width:100%; max-height:52vh; border-radius:12px;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.6);
+      -webkit-touch-callout: default;
+      user-select: auto;
+      margin-bottom: 14px;
+    ">
+    <button id="shareSaveBtn" style="
+      width:100%; max-width:340px; padding:14px; margin-bottom:10px;
+      background:#2ea6ff; color:#fff; border:none; border-radius:12px;
+      font-size:16px; font-weight:600;
+    ">📤 Поделиться / Сохранить</button>
+    <button id="closeSaveModalBtn" style="
+      width:100%; max-width:340px; padding:12px;
+      background:#333; color:#fff; border:none; border-radius:12px;
+      font-size:15px;
+    ">Закрыть</button>
+  `;
+
+  document.getElementById('shareSaveBtn').addEventListener('click', async () => {
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Моё фото' });
+        statusMsg.textContent = "Готово!";
+      } else if (navigator.share) {
+        await navigator.share({ title: 'Моё фото', text: filename });
+      } else {
+        // Резерв: открыть фото в новой вкладке / скачать
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = filename;
+        a.click();
+      }
+    } catch (err) {
+      if (err && err.name !== 'AbortError') {
+        window.open(dataUrl, '_blank');
+      }
+    }
+  });
+
+  document.getElementById('closeSaveModalBtn').addEventListener('click', () => {
+    modal.remove();
+  });
+}
+
+function dataUrlToBlob(dataUrl) {
+  const parts = dataUrl.split(',');
+  const mime = parts[0].match(/:(.*?);/)[1];
+  const bstr = atob(parts[1]);
+  const n = bstr.length;
+  const u8arr = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    u8arr[i] = bstr.charCodeAt(i);
+  }
+  return new Blob([u8arr], { type: mime });
+}
 
 // --- Утилиты чтения файлов ---
 function fileToDataUrl(file) {
