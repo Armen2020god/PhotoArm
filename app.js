@@ -4,7 +4,7 @@ tg.ready();
 tg.expand();
 
 // ВСТАВЬ СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJhwG3fwgsII33ys_CMZKIjWnew83vrQjMnNobr0RglSsdALghyREhWr8bpjIS0TzQAw/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_9kYrISxwlD7XV8j2HI8dtBXamcgckjEm3IzgEHEfRCx934NPTqj1cXQ3oJlPnIgo0A/exec";
 
 
 const sendBtn = document.getElementById('sendBtn');
