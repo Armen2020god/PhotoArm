@@ -1,17 +1,23 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Фото-студия</title>
+  <meta name="theme-color" content="#f4f4f6">
+  <title>Photo Studio</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <div class="app">
     <header class="header">
-      <div class="brand">PHOTO STUDIO</div>
-      <div class="subtitle">Рамки и коллажи</div>
+      <div class="header-text">
+        <div class="brand">PHOTO STUDIO</div>
+        <div class="subtitle">Рамки и коллажи</div>
+      </div>
+      <button id="themeToggle" class="theme-toggle" aria-label="Сменить тему">
+        <span id="themeIcon" class="theme-icon">☾</span>
+      </button>
     </header>
 
     <section class="card upload-card">
@@ -61,10 +67,10 @@
         <div class="canvas-wrap">
           <canvas id="resultCanvas"></canvas>
         </div>
+        <div id="statusMsg" class="status-text"></div>
       </section>
 
       <button id="downloadBtn" class="primary-btn">Сохранить фото</button>
-      <div id="statusMsg" class="status-text"></div>
     </div>
   </div>
 
