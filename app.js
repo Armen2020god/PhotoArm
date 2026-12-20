@@ -6,6 +6,7 @@ tg.expand();
 // ВСТАВЬ СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJhwG3fwgsII33ys_CMZKIjWnew83vrQjMnNobr0RglSsdALghyREhWr8bpjIS0TzQAw/exec";
 
+
 const sendBtn = document.getElementById('sendBtn');
 if (sendBtn) sendBtn.remove();
 
