@@ -1,25 +1,53 @@
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Фото-рамка и коллаж</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
-  <h3>Выберите 1–5 фото</h3>
-  <input type="file" id="fileInput" accept="image/*" multiple>
-  <div id="preview"></div>
+  <div class="container">
+    <h2>1. Выберите 1–5 фото</h2>
+    <input type="file" id="fileInput" accept="image/*" multiple>
 
-  <div id="controls" style="display:none;">
-    <label><input type="radio" name="mode" value="frame" checked> В одну рамку</label>
-    <label><input type="radio" name="mode" value="collage"> Коллаж</label>
-    <button id="generateBtn">Сделать красиво ✨</button>
+    <div id="previewThumbs" class="thumbs"></div>
+
+    <div id="editorPanel" class="hidden">
+      <h2>2. Режим</h2>
+      <div class="row">
+        <label class="pill"><input type="radio" name="mode" value="frame" checked> В одну рамку</label>
+        <label class="pill"><input type="radio" name="mode" value="collage"> Коллаж</label>
+      </div>
+
+      <h2>3. Шаблон / рамка</h2>
+      <div class="templates" id="templateList">
+        <button class="tpl-btn active" data-tpl="polaroid">Polaroid</button>
+        <button class="tpl-btn" data-tpl="gold">Gold</button>
+        <button class="tpl-btn" data-tpl="film">Film</button>
+        <button class="tpl-btn" data-tpl="blur">Blur</button>
+        <button class="tpl-btn" data-tpl="custom">Своя PNG</button>
+      </div>
+
+      <div id="customFrameBox" class="hidden">
+        <label class="upload-label">Загрузить PNG-рамку (с прозрачностью):</label>
+        <input type="file" id="frameInput" accept="image/png">
+        <div id="frameStatus" class="hint">PNG не выбран</div>
+      </div>
+
+      <h2>4. Предпросмотр</h2>
+      <div class="canvas-wrap">
+        <canvas id="resultCanvas"></canvas>
+      </div>
+
+      <div class="actions">
+        <button id="downloadBtn" class="btn primary">⬇️ Скачать фото</button>
+        <button id="sendBtn" class="btn secondary">☁️ Сохранить в Диск/Таблицу</button>
+      </div>
+      <div id="statusMsg" class="hint"></div>
+    </div>
   </div>
-
-  <canvas id="resultCanvas" style="max-width:100%; display:none;"></canvas>
-  <button id="sendBtn" style="display:none;">Отправить в Telegram</button>
 
   <script src="app.js"></script>
 </body>
