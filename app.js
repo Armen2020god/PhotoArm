@@ -9,7 +9,7 @@ tg.expand();
 // ВСТАВЬ СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_9kYrISxwlD7XV8j2HI8dtBXamcgckjEm3IzgEHEfRCx934NPTqj1cXQ3oJlPnIgo0A/exec";
 
-// --- Тема (светлая / тёмная) ---
+// --- Тема ---
 const themeToggle = document.getElementById('themeToggle');
 const themeIcon = document.getElementById('themeIcon');
 const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -19,11 +19,10 @@ function applyTheme(theme, save = true) {
   themeIcon.textContent = theme === 'dark' ? '☀' : '☾';
 
   const bg = theme === 'dark' ? '#0d0d0f' : '#f4f4f6';
-  const header = theme === 'dark' ? '#0d0d0f' : '#f4f4f6';
   if (metaTheme) metaTheme.setAttribute('content', bg);
 
   try {
-    tg.setHeaderColor?.(header);
+    tg.setHeaderColor?.(bg);
     tg.setBackgroundColor?.(bg);
   } catch (e) {}
 
@@ -33,8 +32,7 @@ function applyTheme(theme, save = true) {
 (function initTheme() {
   const saved = localStorage.getItem('photoStudioTheme');
   const systemDark = tg.colorScheme === 'dark';
-  const initial = saved || (systemDark ? 'dark' : 'light');
-  applyTheme(initial, false);
+  applyTheme(saved || (systemDark ? 'dark' : 'light'), false);
 })();
 
 themeToggle.addEventListener('click', () => {
@@ -42,7 +40,6 @@ themeToggle.addEventListener('click', () => {
   applyTheme(current === 'dark' ? 'light' : 'dark', true);
 });
 
-// Если пользователь не выбирал вручную — слушаем смену темы в Telegram
 if (tg.onEvent) {
   tg.onEvent('themeChanged', () => {
     if (!localStorage.getItem('photoStudioTheme')) {
@@ -59,41 +56,128 @@ const editorPanel = document.getElementById('editorPanel');
 const templateList = document.getElementById('templateList');
 const customFrameBox = document.getElementById('customFrameBox');
 const frameStatus = document.getElementById('frameStatus');
+
 const canvas = document.getElementById('resultCanvas');
 const ctx = canvas.getContext('2d');
+const overlayCanvas = document.getElementById('overlayCanvas');
+const octx = overlayCanvas.getContext('2d');
+
 const downloadBtn = document.getElementById('downloadBtn');
 const statusMsg = document.getElementById('statusMsg');
 
-let photoDataUrls = [];
+const photoEditor = document.getElementById('photoEditor');
+const selectedLabel = document.getElementById('selectedLabel');
+const sizeSlider = document.getElementById('sizeSlider');
+const sizeValue = document.getElementById('sizeValue');
+const sizeMinusBtn = document.getElementById('sizeMinusBtn');
+const sizePlusBtn = document.getElementById('sizePlusBtn');
+const movePrevBtn = document.getElementById('movePrevBtn');
+const moveNextBtn = document.getElementById('moveNextBtn');
+const resetPhotoBtn = document.getElementById('resetPhotoBtn');
+
+// --- Состояние ---
+// Каждый элемент: { dataUrl, img, scale, offsetX, offsetY }
+let photos = [];
 let customFrameImg = null;
 let customFrameHole = null;
 let currentTemplate = 'polaroid';
 let renderTimer = null;
+let selectedIndex = 0;
+let swapTargetIndex = null;
+let hitRects = [];
+let dragState = null;
+let rafPending = false;
 
-// --- 1. Загрузка фото ---
+// --- 1. Загрузка фото (до 15) ---
 fileInput.addEventListener('change', async (e) => {
-  const files = Array.from(e.target.files).slice(0, 5);
+  const files = Array.from(e.target.files).slice(0, 15);
   if (!files.length) return;
 
-  previewThumbs.innerHTML = '';
-  photoDataUrls = [];
+  statusMsg.textContent = "Загружаю фотографии...";
+  const loaded = [];
 
   for (const file of files) {
     const dataUrl = await fileToDataUrl(file);
-    photoDataUrls.push(dataUrl);
-
-    const img = document.createElement('img');
-    img.src = dataUrl;
-    previewThumbs.appendChild(img);
+    const img = await loadImageFromSrc(dataUrl);
+    loaded.push({
+      dataUrl,
+      img,
+      scale: 1.0,
+      offsetX: 0,
+      offsetY: 0
+    });
   }
 
+  photos = loaded;
+  selectedIndex = 0;
+  swapTargetIndex = null;
   editorPanel.classList.remove('hidden');
-  schedulePreview();
+  updateThumbsUI();
+  updatePhotoEditorUI();
+  await renderPreview();
+  statusMsg.textContent = "Готово. Нажми на фото в предпросмотре для редактирования.";
 });
 
-// --- 2. Режим и шаблоны ---
+// --- 2. Миниатюры ---
+function updateThumbsUI() {
+  previewThumbs.innerHTML = '';
+
+  photos.forEach((p, idx) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'thumb-item' + (idx === selectedIndex ? ' active' : '');
+
+    const img = document.createElement('img');
+    img.src = p.dataUrl;
+
+    const del = document.createElement('button');
+    del.className = 'thumb-del';
+    del.textContent = '✕';
+    del.type = 'button';
+    del.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      removePhoto(idx);
+    });
+
+    wrap.appendChild(img);
+    wrap.appendChild(del);
+
+    wrap.addEventListener('click', () => {
+      selectedIndex = idx;
+      swapTargetIndex = null;
+      updateThumbsUI();
+      updatePhotoEditorUI();
+      renderPreview();
+    });
+
+    previewThumbs.appendChild(wrap);
+  });
+}
+
+function removePhoto(idx) {
+  photos.splice(idx, 1);
+
+  if (!photos.length) {
+    editorPanel.classList.add('hidden');
+    canvas.width = 0;
+    canvas.height = 0;
+    overlayCanvas.width = 0;
+    overlayCanvas.height = 0;
+    statusMsg.textContent = "";
+    return;
+  }
+
+  if (selectedIndex >= photos.length) selectedIndex = photos.length - 1;
+  if (selectedIndex < 0) selectedIndex = 0;
+
+  swapTargetIndex = null;
+  updateThumbsUI();
+  updatePhotoEditorUI();
+  renderPreview();
+}
+
+// --- 3. Режим и шаблоны ---
 document.querySelectorAll('input[name="mode"]').forEach(r => {
-  r.addEventListener('change', schedulePreview);
+  r.addEventListener('change', () => renderPreview());
 });
 
 templateList.addEventListener('click', (e) => {
@@ -109,10 +193,9 @@ templateList.addEventListener('click', (e) => {
   } else {
     customFrameBox.classList.add('hidden');
   }
-  schedulePreview();
+  renderPreview();
 });
 
-// --- 3. Своя PNG-рамка ---
 frameInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -120,146 +203,285 @@ frameInput.addEventListener('change', async (e) => {
   customFrameImg = await loadImageFromFile(file);
   customFrameHole = detectTransparentHole(customFrameImg);
   frameStatus.textContent = `Загружена: ${file.name} (${customFrameImg.width}×${customFrameImg.height})`;
-  schedulePreview();
+  renderPreview();
 });
 
-// --- 4. Предпросмотр ---
-function schedulePreview() {
-  if (!photoDataUrls.length) return;
-  clearTimeout(renderTimer);
-  statusMsg.textContent = "Обновляю...";
-  renderTimer = setTimeout(async () => {
-    await renderPreview();
-    statusMsg.textContent = "Готово к сохранению";
-  }, 120);
-}
-
-async function renderPreview() {
-  const mode = document.querySelector('input[name="mode"]:checked').value;
-  const images = await Promise.all(photoDataUrls.map(loadImageFromSrc));
-  if (!images.length) return;
-
-  if (currentTemplate === 'custom' && customFrameImg) {
-    await drawWithCustomFrame(images, mode);
+// --- 4. Панель редактора выбранного фото ---
+function updatePhotoEditorUI() {
+  if (!photos.length) {
+    photoEditor.classList.add('hidden');
     return;
   }
 
-  if (mode === 'frame') {
-    drawFrameModeNoCrop(images);
-  } else {
-    drawCollageModeNoCrop(images);
-  }
+  photoEditor.classList.remove('hidden');
+  const p = photos[selectedIndex];
+  selectedLabel.textContent = `Фото №${selectedIndex + 1} из ${photos.length}`;
+  const pct = Math.round(p.scale * 100);
+  sizeSlider.value = pct;
+  sizeValue.textContent = pct + '%';
+
+  movePrevBtn.disabled = selectedIndex === 0;
+  moveNextBtn.disabled = selectedIndex === photos.length - 1;
 }
 
-// --- Режим "В одну рамку" без обрезки ---
-function drawFrameModeNoCrop(images) {
+sizeSlider.addEventListener('input', () => {
+  if (!photos[selectedIndex]) return;
+  const val = Number(sizeSlider.value);
+  photos[selectedIndex].scale = val / 100;
+  sizeValue.textContent = val + '%';
+  scheduleRender();
+});
+
+sizeMinusBtn.addEventListener('click', () => {
+  if (!photos[selectedIndex]) return;
+  const val = Math.max(50, Math.round(photos[selectedIndex].scale * 100) - 10);
+  photos[selectedIndex].scale = val / 100;
+  updatePhotoEditorUI();
+  scheduleRender();
+});
+
+sizePlusBtn.addEventListener('click', () => {
+  if (!photos[selectedIndex]) return;
+  const val = Math.min(160, Math.round(photos[selectedIndex].scale * 100) + 10);
+  photos[selectedIndex].scale = val / 100;
+  updatePhotoEditorUI();
+  scheduleRender();
+});
+
+movePrevBtn.addEventListener('click', () => swapPhotoWith(selectedIndex - 1));
+moveNextBtn.addEventListener('click', () => swapPhotoWith(selectedIndex + 1));
+
+resetPhotoBtn.addEventListener('click', () => {
+  if (!photos[selectedIndex]) return;
+  photos[selectedIndex].scale = 1.0;
+  photos[selectedIndex].offsetX = 0;
+  photos[selectedIndex].offsetY = 0;
+  updatePhotoEditorUI();
+  renderPreview();
+});
+
+function swapPhotoWith(targetIdx) {
+  if (targetIdx < 0 || targetIdx >= photos.length) return;
+  const tmp = photos[selectedIndex];
+  photos[selectedIndex] = photos[targetIdx];
+  photos[targetIdx] = tmp;
+  selectedIndex = targetIdx;
+  updateThumbsUI();
+  updatePhotoEditorUI();
+  renderPreview();
+}
+
+// --- 5. Отрисовка предпросмотра ---
+function scheduleRender() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(async () => {
+    rafPending = false;
+    await renderPreview();
+  });
+}
+
+async function renderPreview() {
+  if (!photos.length) return;
+
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+
+  if (currentTemplate === 'custom' && customFrameImg) {
+    drawWithCustomFrame(mode);
+  } else if (mode === 'frame') {
+    drawFrameModeNoCrop();
+  } else {
+    drawCollageModeNoCrop();
+  }
+
+  drawOverlay();
+}
+
+// --- Адаптивная сетка для режима "В одну рамку" ---
+function computeFrameLayout(innerW, gap, maxInnerH) {
+  const N = photos.length;
+  let maxScale = 1;
+  photos.forEach(p => { if (p.scale > maxScale) maxScale = p.scale; });
+
+  const cols = N <= 4 ? 1 : (N <= 10 ? 2 : 3);
+  const rows = Math.ceil(N / cols);
+  const cellW = cols === 1 ? innerW : (innerW - gap * (cols - 1)) / cols;
+
+  const rowsData = [];
+  let rawTotalH = 0;
+
+  for (let r = 0; r < rows; r++) {
+    const rowItems = [];
+    let rowH = 0;
+
+    for (let c = 0; c < cols; c++) {
+      const idx = r * cols + c;
+      if (idx >= N) break;
+
+      const p = photos[idx];
+      const f = p.scale / maxScale;
+      const ratio = p.img.width / p.img.height;
+
+      const w = cols === 1 ? Math.max(120, innerW * f) : cellW * f;
+      const h = w / ratio;
+
+      rowItems.push({ idx, w, h });
+      if (h > rowH) rowH = h;
+    }
+
+    rowsData.push({ items: rowItems, h: rowH });
+    rawTotalH += rowH;
+  }
+
+  rawTotalH += gap * (rowsData.length - 1);
+
+  let fit = 1;
+  if (rawTotalH > maxInnerH) {
+    fit = maxInnerH / rawTotalH;
+  }
+
+  return { cols, cellW, rowsData, rawTotalH, fit };
+}
+
+// --- Режим "В одну рамку" ---
+function drawFrameModeNoCrop() {
   const border = 48;
   const bottomExtra = currentTemplate === 'polaroid' ? 110 : 0;
   const gap = 16;
+  const innerW = 780;
+  const MAX_INNER_H = 2300;
 
-  let innerW = 780;
-  const ratios = images.map(img => img.width / img.height);
+  const layout = computeFrameLayout(innerW, gap, MAX_INNER_H);
+  const fit = layout.fit;
+  const scaledInnerW = innerW * fit;
+  const scaledGap = gap * fit;
+  const scaledTotalH = layout.rawTotalH * fit;
 
-  let heights = ratios.map(r => innerW / r);
-  let totalInnerH = heights.reduce((a, b) => a + b, 0) + gap * (images.length - 1);
+  canvas.width = Math.round(scaledInnerW + border * 2);
+  canvas.height = Math.round(scaledTotalH + border * 2 + bottomExtra);
 
-  const MAX_INNER_H = 1750;
-  let scale = 1;
-  if (totalInnerH > MAX_INNER_H) {
-    scale = MAX_INNER_H / totalInnerH;
-    innerW = Math.round(innerW * scale);
-    heights = heights.map(h => h * scale);
-    totalInnerH = MAX_INNER_H;
-  }
-
-  canvas.width = Math.round(innerW + border * 2);
-  canvas.height = Math.round(totalInnerH + border * 2 + bottomExtra);
+  hitRects = new Array(photos.length);
 
   applyTemplateBackground(canvas.width, canvas.height);
 
-  let y = border;
-  images.forEach((img, i) => {
-    const h = heights[i];
-    const w = innerW;
+  let curY = border;
 
-    ctx.save();
-    roundRectPath(ctx, border, y, w, h, 12);
-    ctx.clip();
-    ctx.drawImage(img, border, y, w, h);
-    ctx.restore();
+  layout.rowsData.forEach((row) => {
+    const rowH = row.h * fit;
+    let cellLeft = border;
 
-    y += h + gap;
+    row.items.forEach((it) => {
+      const w = it.w * fit;
+      const h = it.h * fit;
+      const cellW = layout.cellW * fit;
+
+      const x = layout.cols === 1
+        ? border + (scaledInnerW - w) / 2
+        : cellLeft + (cellW - w) / 2;
+      const y = curY + (rowH - h) / 2;
+
+      drawSlot(photos[it.idx], it.idx, x, y, w, h, 12);
+
+      if (layout.cols > 1) cellLeft += cellW + scaledGap;
+    });
+
+    curY += rowH + scaledGap;
   });
 
-  drawBuiltinOverlay(canvas.width, canvas.height, border, innerW, totalInnerH, bottomExtra);
+  drawBuiltinOverlay(
+    canvas.width,
+    canvas.height,
+    border,
+    scaledInnerW,
+    scaledTotalH,
+    bottomExtra
+  );
 }
 
-// --- Режим "Коллаж" без обрезки ---
-function drawCollageModeNoCrop(images) {
+// --- Адаптивный коллаж ---
+function computeCollageLayout(innerW, gap) {
+  const N = photos.length;
+  let maxScale = 1;
+  photos.forEach(p => { if (p.scale > maxScale) maxScale = p.scale; });
+
+  let perRow = 2;
+  if (N === 1) perRow = 1;
+  else if (N === 2) perRow = 2;
+  else if (N <= 4) perRow = 2;
+  else perRow = 3;
+
+  const rowsData = [];
+  let idx = 0;
+
+  while (idx < N) {
+    const chunk = photos.slice(idx, idx + perRow).map((p, k) => ({
+      idx: idx + k,
+      p,
+      ratio: p.img.width / p.img.height,
+      f: p.scale / maxScale
+    }));
+    idx += perRow;
+
+    if (chunk.length === 1) {
+      const rp = chunk[0];
+      const baseRatio = rp.ratio * rp.f;
+      let H = Math.min(innerW / baseRatio, 640);
+      let w = H * baseRatio;
+      if (w > innerW) {
+        w = innerW;
+        H = w / baseRatio;
+      }
+      rowsData.push({
+        items: [{ idx: rp.idx, w, h: H, centered: true }],
+        H
+      });
+    } else {
+      const sumRF = chunk.reduce((s, rp) => s + rp.ratio * rp.f, 0);
+      const H = (innerW - gap * (chunk.length - 1)) / sumRF;
+      const items = chunk.map(rp => ({
+        idx: rp.idx,
+        w: H * rp.ratio * rp.f,
+        h: H * rp.f
+      }));
+      const rowH = Math.max(...items.map(it => it.h));
+      rowsData.push({ items, H: rowH });
+    }
+  }
+
+  return { rowsData };
+}
+
+// --- Режим "Коллаж" ---
+function drawCollageModeNoCrop() {
   const W = 1080;
   const pad = 30;
   const gap = 16;
   const innerW = W - pad * 2;
-  const ratios = images.map(img => img.width / img.height);
 
-  const rows = [];
-  for (let i = 0; i < images.length; i += 2) {
-    rows.push(images.slice(i, i + 2).map((img, idx) => ({
-      img,
-      ratio: ratios[i + idx]
-    })));
-  }
+  const layout = computeCollageLayout(innerW, gap);
+  const totalH = pad * 2 + layout.rowsData.reduce((s, r) => s + r.H, 0) + gap * (layout.rowsData.length - 1);
 
-  const rowLayouts = [];
-  rows.forEach((row) => {
-    if (row.length === 2) {
-      const H = (innerW - gap) / (row[0].ratio + row[1].ratio);
-      rowLayouts.push({
-        H,
-        items: [
-          { img: row[0].img, w: H * row[0].ratio, h: H },
-          { img: row[1].img, w: H * row[1].ratio, h: H }
-        ]
-      });
-    } else {
-      const r = row[0].ratio;
-      let H = Math.min(innerW / r, 640);
-      let w = H * r;
-      if (w > innerW) { w = innerW; H = w / r; }
-      rowLayouts.push({
-        H,
-        items: [{ img: row[0].img, w, h: H, centered: true }]
-      });
-    }
-  });
-
-  const totalH = pad * 2 + rowLayouts.reduce((sum, r) => sum + r.H, 0) + gap * (rowLayouts.length - 1);
   canvas.width = W;
   canvas.height = Math.round(totalH);
 
+  hitRects = new Array(photos.length);
+
   applyTemplateBackground(canvas.width, canvas.height);
 
-  let y = pad;
-  rowLayouts.forEach((row) => {
-    let x = row.items[0].centered ? pad + (innerW - row.items[0].w) / 2 : pad;
+  let curY = pad;
 
-    row.items.forEach((item) => {
-      ctx.save();
-      roundRectPath(ctx, x, y, item.w, item.h, 14);
-      ctx.clip();
-      ctx.drawImage(item.img, x, y, item.w, item.h);
-      ctx.restore();
+  layout.rowsData.forEach((row) => {
+    let x = row.items[0].centered
+      ? pad + (innerW - row.items[0].w) / 2
+      : pad;
 
-      ctx.save();
-      roundRectPath(ctx, x, y, item.w, item.h, 14);
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = currentTemplate === 'gold' ? '#d4af37' : 'rgba(0,0,0,0.08)';
-      ctx.stroke();
-      ctx.restore();
-
-      x += item.w + gap;
+    row.items.forEach((it) => {
+      const y = curY + (row.H - it.h) / 2;
+      drawSlot(photos[it.idx], it.idx, x, y, it.w, it.h, 14);
+      x += it.w + gap;
     });
-    y += row.H + gap;
+
+    curY += row.H + gap;
   });
 
   if (currentTemplate === 'film') {
@@ -275,13 +497,36 @@ function drawCollageModeNoCrop(images) {
   }
 }
 
-// --- Своя PNG-рамка ---
-async function drawWithCustomFrame(images, mode) {
-  const maxSide = 1400;
+// --- Отрисовка одного слота ---
+function drawSlot(item, index, x, y, w, h, radius = 12) {
+  hitRects[index] = { x, y, w, h };
+
+  ctx.save();
+  roundRectPath(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  const ox = (item.offsetX || 0) * w;
+  const oy = (item.offsetY || 0) * h;
+  ctx.drawImage(item.img, x + ox, y + oy, w, h);
+  ctx.restore();
+
+  ctx.save();
+  roundRectPath(ctx, x, y, w, h, radius);
+  ctx.lineWidth = Math.max(2, w * 0.005);
+  ctx.strokeStyle = currentTemplate === 'gold' ? '#d4af37' : 'rgba(0,0,0,0.08)';
+  ctx.stroke();
+  ctx.restore();
+}
+
+// --- Своя PNG-рамка (до 15 фото внутри окна) ---
+function drawWithCustomFrame(mode) {
+  const maxSide = 1600;
   const scale = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
 
   canvas.width = Math.round(customFrameImg.width * scale);
   canvas.height = Math.round(customFrameImg.height * scale);
+
+  hitRects = new Array(photos.length);
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -300,83 +545,158 @@ async function drawWithCustomFrame(images, mode) {
 
   if (mode === 'frame') {
     const gap = 8;
-    const ratios = images.map(img => img.width / img.height);
-    let totalNatH = ratios.reduce((sum, r) => sum + hw / r, 0) + gap * (images.length - 1);
-    let fitScale = Math.min(1, hh / totalNatH);
-    let curW = hw * fitScale;
-    let curX = hx + (hw - curW) / 2;
-    let curY = hy + (hh - totalNatH * fitScale) / 2;
+    const layout = computeFrameLayout(hw, gap, hh);
+    const fit = layout.fit;
+    const useW = hw;
+    const totalH = layout.rawTotalH * fit;
+    const startY = hy + (hh - totalH) / 2;
 
-    images.forEach((img, i) => {
-      const h = (hw / ratios[i]) * fitScale;
-      ctx.save();
-      roundRectPath(ctx, curX, curY, curW, h, 8);
-      ctx.clip();
-      ctx.drawImage(img, curX, curY, curW, h);
-      ctx.restore();
-      curY += h + gap * fitScale;
+    let curY = startY;
+    layout.rowsData.forEach((row) => {
+      const rowH = row.h * fit;
+      let cellLeft = hx;
+      const cellW = layout.cellW;
+
+      row.items.forEach((it) => {
+        const w = it.w * fit;
+        const h = it.h * fit;
+        const x = layout.cols === 1
+          ? hx + (useW - w) / 2
+          : cellLeft + (cellW * fit - w) / 2;
+        const y = curY + (rowH - h) / 2;
+
+        drawSlot(photos[it.idx], it.idx, x, y, w, h, 8);
+
+        if (layout.cols > 1) cellLeft += cellW * fit + gap * fit;
+      });
+      curY += rowH + gap * fit;
     });
   } else {
-    drawCollageInsideBox(images, hx, hy, hw, hh);
+    const gap = 8;
+    const layout = computeCollageLayout(hw, gap);
+    const rawH = layout.rowsData.reduce((s, r) => s + r.H, 0) + gap * (layout.rowsData.length - 1);
+    const fit = Math.min(1, hh / rawH);
+    const totalH = rawH * fit;
+    const startY = hy + (hh - totalH) / 2;
+
+    let curY = startY;
+    layout.rowsData.forEach((row) => {
+      const rowH = row.H * fit;
+      let x = row.items[0].centered
+        ? hx + (hw - row.items[0].w * fit) / 2
+        : hx;
+
+      row.items.forEach((it) => {
+        const w = it.w * fit;
+        const h = it.h * fit;
+        const y = curY + (rowH - h) / 2;
+        drawSlot(photos[it.idx], it.idx, x, y, w, h, 8);
+        x += w + gap * fit;
+      });
+      curY += rowH + gap * fit;
+    });
   }
 
   ctx.drawImage(customFrameImg, 0, 0, canvas.width, canvas.height);
 }
 
-function drawCollageInsideBox(images, bx, by, bw, bh) {
-  const gap = 8;
-  const ratios = images.map(img => img.width / img.height);
-  const rows = [];
-  for (let i = 0; i < images.length; i += 2) {
-    rows.push(images.slice(i, i + 2).map((img, idx) => ({
-      img,
-      ratio: ratios[i + idx]
-    })));
+// --- Слой выделения (не попадает в итоговое фото) ---
+function drawOverlay() {
+  overlayCanvas.width = canvas.width;
+  overlayCanvas.height = canvas.height;
+  octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+  if (!hitRects.length) return;
+
+  const lineW = Math.max(4, canvas.width * 0.006);
+
+  hitRects.forEach((r, idx) => {
+    if (!r) return;
+
+    // Маленький номер на каждом фото
+    const badgeR = Math.max(12, canvas.width * 0.016);
+    octx.save();
+    octx.beginPath();
+    octx.arc(r.x + badgeR + 6, r.y + badgeR + 6, badgeR, 0, Math.PI * 2);
+    octx.fillStyle = 'rgba(0,0,0,0.55)';
+    octx.fill();
+    octx.fillStyle = '#ffffff';
+    octx.font = `700 ${Math.round(badgeR * 1.15)}px sans-serif`;
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+    octx.fillText(String(idx + 1), r.x + badgeR + 6, r.y + badgeR + 7);
+    octx.restore();
+
+    if (idx === selectedIndex) {
+      octx.save();
+      roundRectPath(octx, r.x, r.y, r.w, r.h, 12);
+      octx.lineWidth = lineW;
+      octx.strokeStyle = '#2ea6ff';
+      octx.stroke();
+      octx.restore();
+    }
+
+    if (idx === swapTargetIndex) {
+      octx.save();
+      roundRectPath(octx, r.x, r.y, r.w, r.h, 12);
+      octx.lineWidth = lineW;
+      octx.strokeStyle = '#22c55e';
+      octx.setLineDash([lineW * 2, lineW * 1.5]);
+      octx.stroke();
+      octx.restore();
+
+      // Значок обмена
+      octx.save();
+      octx.fillStyle = 'rgba(34,197,94,0.92)';
+      const cr = Math.max(18, canvas.width * 0.024);
+      octx.beginPath();
+      octx.arc(r.x + r.w / 2, r.y + r.h / 2, cr, 0, Math.PI * 2);
+      octx.fill();
+      octx.fillStyle = '#ffffff';
+      octx.font = `700 ${Math.round(cr * 1.2)}px sans-serif`;
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillText('⇄', r.x + r.w / 2, r.y + r.h / 2 + 1);
+      octx.restore();
+    }
+  });
+}
+
+// --- Вспомогательные функции ---
+function applyTemplateBackground(w, h) {
+  ctx.fillStyle = currentTemplate === 'gold' || currentTemplate === 'film' ? '#121212' : '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+}
+
+function drawBuiltinOverlay(w, h, border, drawW, drawH, bottomExtra) {
+  if (currentTemplate === 'polaroid') {
+    ctx.fillStyle = '#555';
+    ctx.font = `500 ${Math.round(w * 0.032)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText("Photo Studio • " + new Date().toLocaleDateString('ru-RU'), w / 2, h - bottomExtra * 0.42);
+  } else if (currentTemplate === 'gold') {
+    ctx.strokeStyle = '#d4af37';
+    ctx.lineWidth = Math.max(4, w * 0.009);
+    ctx.strokeRect(border * 0.45, border * 0.45, w - border * 0.9, h - border * 0.9);
+    ctx.lineWidth = Math.max(2, w * 0.004);
+    ctx.strokeRect(border * 0.65, border * 0.65, w - border * 1.3, h - border * 1.3);
+  } else if (currentTemplate === 'film') {
+    drawFilmPerforation(w, h);
+  } else if (currentTemplate === 'blur') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(border * 0.5, border * 0.5, w - border, h - border);
   }
+}
 
-  const rowH = [];
-  let totalH = 0;
-  rows.forEach(row => {
-    if (row.length === 2) {
-      const H = (bw - gap) / (row[0].ratio + row[1].ratio);
-      rowH.push(H);
-      totalH += H;
-    } else {
-      const H = Math.min(bw / row[0].ratio, bh * 0.5);
-      rowH.push(H);
-      totalH += H;
-    }
-  });
-  totalH += gap * (rows.length - 1);
-
-  const fit = Math.min(1, bh / totalH);
-  let curY = by + (bh - totalH * fit) / 2;
-
-  rows.forEach((row, rIdx) => {
-    const H = rowH[rIdx] * fit;
-    if (row.length === 2) {
-      const totalW = (row[0].ratio + row[1].ratio) * H + gap * fit;
-      let curX = bx + (bw - totalW) / 2;
-      row.forEach(item => {
-        const w = item.ratio * H;
-        ctx.save();
-        roundRectPath(ctx, curX, curY, w, H, 8);
-        ctx.clip();
-        ctx.drawImage(item.img, curX, curY, w, H);
-        ctx.restore();
-        curX += w + gap * fit;
-      });
-    } else {
-      const w = row[0].ratio * H;
-      const curX = bx + (bw - w) / 2;
-      ctx.save();
-      roundRectPath(ctx, curX, curY, w, H, 8);
-      ctx.clip();
-      ctx.drawImage(row[0].img, curX, curY, w, H);
-      ctx.restore();
-    }
-    curY += H + gap * fit;
-  });
+function drawFilmPerforation(w, h) {
+  ctx.fillStyle = '#ffffff';
+  const holeW = 14, holeH = 20, gap = 20;
+  const margin = 12;
+  for (let y = margin; y < h - holeH; y += gap + holeH) {
+    ctx.fillRect(margin, y, holeW, holeH);
+    ctx.fillRect(w - margin - holeW, y, holeW, holeH);
+  }
 }
 
 function detectTransparentHole(img) {
@@ -439,43 +759,8 @@ function detectTransparentHole(img) {
   };
 }
 
-function applyTemplateBackground(w, h) {
-  ctx.fillStyle = currentTemplate === 'gold' || currentTemplate === 'film' ? '#121212' : '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-}
-
-function drawBuiltinOverlay(w, h, border, drawW, drawH, bottomExtra) {
-  if (currentTemplate === 'polaroid') {
-    ctx.fillStyle = '#555';
-    ctx.font = `500 ${Math.round(w * 0.032)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText("Photo Studio • " + new Date().toLocaleDateString('ru-RU'), w / 2, h - bottomExtra * 0.42);
-  } else if (currentTemplate === 'gold') {
-    ctx.strokeStyle = '#d4af37';
-    ctx.lineWidth = Math.max(4, w * 0.009);
-    ctx.strokeRect(border * 0.45, border * 0.45, w - border * 0.9, h - border * 0.9);
-    ctx.lineWidth = Math.max(2, w * 0.004);
-    ctx.strokeRect(border * 0.65, border * 0.65, w - border * 1.3, h - border * 1.3);
-  } else if (currentTemplate === 'film') {
-    drawFilmPerforation(w, h);
-  } else if (currentTemplate === 'blur') {
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(border * 0.5, border * 0.5, w - border, h - border);
-  }
-}
-
-function drawFilmPerforation(w, h) {
-  ctx.fillStyle = '#ffffff';
-  const holeW = 14, holeH = 20, gap = 20;
-  const margin = 12;
-  for (let y = margin; y < h - holeH; y += gap + holeH) {
-    ctx.fillRect(margin, y, holeW, holeH);
-    ctx.fillRect(w - margin - holeW, y, holeW, holeH);
-  }
-}
-
 function roundRectPath(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
   c.beginPath();
   c.moveTo(x + r, y);
   c.arcTo(x + w, y, x + w, y + h, r);
@@ -485,7 +770,152 @@ function roundRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// --- Кнопка "Сохранить фото" ---
+// --- Интерактив: выбор, сдвиг и обмен фото пальцем на предпросмотре ---
+function getCanvasPoint(clientX, clientY) {
+  const rect = overlayCanvas.getBoundingClientRect();
+  return {
+    x: (clientX - rect.left) * (overlayCanvas.width / rect.width),
+    y: (clientY - rect.top) * (overlayCanvas.height / rect.height)
+  };
+}
+
+function findHitIndex(pt) {
+  for (let i = hitRects.length - 1; i >= 0; i--) {
+    const r = hitRects[i];
+    if (!r) continue;
+    if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
+      return i;
+    }
+  }
+  return null;
+}
+
+function onPointerDown(clientX, clientY) {
+  const pt = getCanvasPoint(clientX, clientY);
+  const idx = findHitIndex(pt);
+
+  if (idx === null) {
+    dragState = null;
+    return;
+  }
+
+  selectedIndex = idx;
+  swapTargetIndex = null;
+  updateThumbsUI();
+  updatePhotoEditorUI();
+
+  dragState = {
+    index: idx,
+    startPt: pt,
+    startOffsetX: photos[idx].offsetX || 0,
+    startOffsetY: photos[idx].offsetY || 0,
+    moved: false
+  };
+
+  drawOverlay();
+}
+
+function onPointerMove(clientX, clientY, event) {
+  if (!dragState) return;
+
+  if (event && event.cancelable) event.preventDefault();
+
+  const pt = getCanvasPoint(clientX, clientY);
+  const dx = pt.x - dragState.startPt.x;
+  const dy = pt.y - dragState.startPt.y;
+
+  if (!dragState.moved && Math.hypot(dx, dy) > 10) {
+    dragState.moved = true;
+  }
+  if (!dragState.moved) return;
+
+  const overIdx = findHitIndex(pt);
+
+  if (overIdx !== null && overIdx !== dragState.index) {
+    swapTargetIndex = overIdx;
+    drawOverlay();
+    return;
+  }
+
+  swapTargetIndex = null;
+
+  const r = hitRects[dragState.index];
+  if (!r) return;
+
+  let newOx = dragState.startOffsetX + dx / r.w;
+  let newOy = dragState.startOffsetY + dy / r.h;
+
+  newOx = Math.max(-0.45, Math.min(0.45, newOx));
+  newOy = Math.max(-0.45, Math.min(0.45, newOy));
+
+  photos[dragState.index].offsetX = newOx;
+  photos[dragState.index].offsetY = newOy;
+
+  scheduleRender();
+}
+
+function onPointerUp() {
+  if (!dragState) return;
+
+  if (swapTargetIndex !== null && swapTargetIndex !== dragState.index) {
+    const from = dragState.index;
+    const to = swapTargetIndex;
+    const tmp = photos[from];
+    photos[from] = photos[to];
+    photos[to] = tmp;
+    selectedIndex = to;
+    swapTargetIndex = null;
+    updateThumbsUI();
+    updatePhotoEditorUI();
+    renderPreview();
+  } else {
+    swapTargetIndex = null;
+    drawOverlay();
+  }
+
+  dragState = null;
+}
+
+// Touch events (мобильные)
+overlayCanvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) return;
+  const t = e.touches[0];
+  const pt = getCanvasPoint(t.clientX, t.clientY);
+  if (findHitIndex(pt) !== null) {
+    if (e.cancelable) e.preventDefault();
+    onPointerDown(t.clientX, t.clientY);
+  }
+}, { passive: false });
+
+overlayCanvas.addEventListener('touchmove', (e) => {
+  if (!dragState || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  onPointerMove(t.clientX, t.clientY, e);
+}, { passive: false });
+
+overlayCanvas.addEventListener('touchend', () => {
+  onPointerUp();
+});
+
+overlayCanvas.addEventListener('touchcancel', () => {
+  onPointerUp();
+});
+
+// Mouse events (для проверки на компьютере)
+overlayCanvas.addEventListener('mousedown', (e) => {
+  onPointerDown(e.clientX, e.clientY);
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!dragState) return;
+  onPointerMove(e.clientX, e.clientY, e);
+});
+
+window.addEventListener('mouseup', () => {
+  onPointerUp();
+});
+
+// --- Сохранение фото ---
 downloadBtn.addEventListener('click', () => {
   const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
   showSaveModal(dataUrl);
