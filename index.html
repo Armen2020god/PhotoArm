@@ -2,15 +2,25 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Мой Mini App</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Фото-рамка и коллаж</title>
+  <link rel="stylesheet" href="style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
-  <h1>Привет, это мой Mini App!</h1>
-  <script>
-    const tg = window.Telegram.WebApp;
-    tg.ready();
-    tg.expand();
-  </script>
+  <h3>Выберите 1–5 фото</h3>
+  <input type="file" id="fileInput" accept="image/*" multiple>
+  <div id="preview"></div>
+
+  <div id="controls" style="display:none;">
+    <label><input type="radio" name="mode" value="frame" checked> В одну рамку</label>
+    <label><input type="radio" name="mode" value="collage"> Коллаж</label>
+    <button id="generateBtn">Сделать красиво ✨</button>
+  </div>
+
+  <canvas id="resultCanvas" style="max-width:100%; display:none;"></canvas>
+  <button id="sendBtn" style="display:none;">Отправить в Telegram</button>
+
+  <script src="app.js"></script>
 </body>
 </html>
