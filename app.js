@@ -1,9 +1,9 @@
-// Поддержка работы и в Telegram, и в обычном браузере для теста
+// Поддержка работы в Telegram и в браузере
 const tg = window.Telegram?.WebApp || { ready(){}, expand(){}, initDataUnsafe: {} };
 tg.ready();
 tg.expand();
 
-// ВСТАВЬ СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
+// ВСТАВЬ СЮДА СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
 const SCRIPT_URL = "ВСТАВЬ_СЮДА_ТВОЙ_URL_/exec";
 
 const fileInput = document.getElementById('fileInput');
@@ -21,6 +21,7 @@ const statusMsg = document.getElementById('statusMsg');
 
 let photoDataUrls = [];
 let customFrameImg = null;
+let customFrameHole = null;
 let currentTemplate = 'polaroid';
 let renderTimer = null;
 
@@ -72,6 +73,7 @@ frameInput.addEventListener('change', async (e) => {
   if (!file) return;
 
   customFrameImg = await loadImageFromFile(file);
+  customFrameHole = detectTransparentHole(customFrameImg);
   frameStatus.textContent = `Загружена рамка: ${file.name} (${customFrameImg.width}×${customFrameImg.height})`;
   schedulePreview();
 });
@@ -83,150 +85,347 @@ function schedulePreview() {
   statusMsg.textContent = "Обновляю предпросмотр...";
   renderTimer = setTimeout(async () => {
     await renderPreview();
-    statusMsg.textContent = "Предпросмотр готов. Можно скачать или сохранить.";
+    statusMsg.textContent = "Предпросмотр готов. Фото не обрезаются.";
   }, 120);
 }
 
-// --- 5. Основная отрисовка (Предпросмотр) ---
+// --- 5. Основная отрисовка ---
 async function renderPreview() {
   const mode = document.querySelector('input[name="mode"]:checked').value;
   const images = await Promise.all(photoDataUrls.map(loadImageFromSrc));
   if (!images.length) return;
 
-  // Базовый размер выходного фото
-  const MAX_SIDE = 1080;
-
-  if (mode === 'frame') {
-    await drawFrameMode(images, MAX_SIDE);
-  } else {
-    await drawCollageMode(images, MAX_SIDE);
-  }
-}
-
-// --- Режим "В одну рамку" ---
-async function drawFrameMode(images, maxSide) {
-  // Если загружена своя PNG-рамка и выбран шаблон custom — подгоняем пропорции под неё
+  // Если выбрана своя PNG-рамка — рисуем фото внутрь её прозрачного окна
   if (currentTemplate === 'custom' && customFrameImg) {
-    const scale = maxSide / Math.max(customFrameImg.width, customFrameImg.height);
-    canvas.width = Math.round(customFrameImg.width * scale);
-    canvas.height = Math.round(customFrameImg.height * scale);
-
-    drawBaseForFrame(images, canvas.width, canvas.height);
-    // Накладываем PNG-рамку поверх
-    ctx.drawImage(customFrameImg, 0, 0, canvas.width, canvas.height);
+    await drawWithCustomFrame(images, mode);
     return;
   }
 
-  // Встроенные шаблоны
-  if (images.length === 1) {
-    // Одно фото в рамке
-    const img = images[0];
-    const border = 70;
-    const bottomExtra = currentTemplate === 'polaroid' ? 150 : 0;
-
-    const targetW = Math.min(maxSide, 900);
-    const scale = targetW / img.width;
-    let drawW = img.width * scale;
-    let drawH = img.height * scale;
-
-    canvas.width = Math.round(drawW + border * 2);
-    canvas.height = Math.round(drawH + border * 2 + bottomExtra);
-
-    applyTemplateBackground(canvas.width, canvas.height);
-    ctx.drawImage(img, border, border, drawW, drawH);
-
-    // Эффект шаблона поверх
-    drawBuiltinOverlay(canvas.width, canvas.height, border, drawW, drawH, bottomExtra);
+  if (mode === 'frame') {
+    drawFrameModeNoCrop(images);
   } else {
-    // Несколько фото в ОДНУ рамку (вертикальная фотополоса)
-    const stripW = 760;
-    const padding = 36;
-    const gap = 18;
-
-    // Считаем высоту ячеек
-    let cellH = 440;
-    const totalH = padding * 2 + images.length * cellH + (images.length - 1) * gap + (currentTemplate === 'polaroid' ? 110 : 0);
-
-    canvas.width = stripW;
-    canvas.height = Math.min(totalH, 1600);
-
-    applyTemplateBackground(canvas.width, canvas.height);
-
-    let y = padding;
-    const imgW = canvas.width - padding * 2;
-
-    images.forEach((img) => {
-      const drawH = Math.min(cellH, canvas.height - y - padding - 30);
-      ctx.save();
-      roundRectPath(ctx, padding, y, imgW, drawH, 14);
-      ctx.clip();
-      drawImageCover(ctx, img, padding, y, imgW, drawH);
-      ctx.restore();
-      y += drawH + gap;
-    });
-
-    drawBuiltinOverlay(canvas.width, canvas.height, padding, imgW, y - padding, currentTemplate === 'polaroid' ? 80 : 0);
+    drawCollageModeNoCrop(images);
   }
 }
 
-// --- Режим "Коллаж" ---
-async function drawCollageMode(images, maxSide) {
-  const size = 1000;
-  canvas.width = size;
-  canvas.height = size;
-
-  // Фон
-  ctx.fillStyle = currentTemplate === 'gold' ? '#141414' : '#ffffff';
-  ctx.fillRect(0, 0, size, size);
-
-  const pad = 28;
+// --- Режим "В одну рамку" без обрезки ---
+function drawFrameModeNoCrop(images) {
+  const border = 48;
+  const bottomExtra = currentTemplate === 'polaroid' ? 110 : 0;
   const gap = 16;
-  const innerW = size - pad * 2;
-  const innerH = size - pad * 2;
 
-  // Сетка
-  const count = images.length;
-  let cols, rows;
-  if (count === 1) { cols = 1; rows = 1; }
-  else if (count === 2) { cols = 1; rows = 2; }
-  else if (count <= 4) { cols = 2; rows = 2; }
-  else { cols = 2; rows = 3; }
+  let innerW = 780;
+  const ratios = images.map(img => img.width / img.height);
 
-  const cellW = (innerW - gap * (cols - 1)) / cols;
-  const cellH = (innerH - gap * (rows - 1)) / rows;
+  // Высота каждого фото при ширине innerW
+  let heights = ratios.map(r => innerW / r);
+  let totalInnerH = heights.reduce((a, b) => a + b, 0) + gap * (images.length - 1);
 
+  // Ограничиваем общую высоту, чтобы фото не было гигантским, но сохраняем пропорции всех
+  const MAX_INNER_H = 1750;
+  let scale = 1;
+  if (totalInnerH > MAX_INNER_H) {
+    scale = MAX_INNER_H / totalInnerH;
+    innerW = Math.round(innerW * scale);
+    heights = heights.map(h => h * scale);
+    totalInnerH = MAX_INNER_H;
+  }
+
+  canvas.width = Math.round(innerW + border * 2);
+  canvas.height = Math.round(totalInnerH + border * 2 + bottomExtra);
+
+  applyTemplateBackground(canvas.width, canvas.height);
+
+  let y = border;
   images.forEach((img, i) => {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    if (row >= rows) return;
-    const x = pad + col * (cellW + gap);
-    const y = pad + row * (cellH + gap);
+    const h = heights[i];
+    const w = innerW;
 
     ctx.save();
-    roundRectPath(ctx, x, y, cellW, cellH, 16);
+    roundRectPath(ctx, border, y, w, h, 12);
     ctx.clip();
-    drawImageCover(ctx, img, x, y, cellW, cellH);
+    // Рисуем целиком, без обрезки
+    ctx.drawImage(img, border, y, w, h);
     ctx.restore();
 
-    // Обводка ячейки
-    ctx.save();
-    roundRectPath(ctx, x, y, cellW, cellH, 16);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = currentTemplate === 'gold' ? '#d4af37' : 'rgba(0,0,0,0.08)';
-    ctx.stroke();
-    ctx.restore();
+    y += h + gap;
   });
 
-  // Если своя PNG-рамка выбрана и в режиме коллажа — накладываем её тоже
-  if (currentTemplate === 'custom' && customFrameImg) {
-    ctx.drawImage(customFrameImg, 0, 0, size, size);
-  } else if (currentTemplate === 'film') {
-    drawFilmPerforation(size, size);
+  drawBuiltinOverlay(canvas.width, canvas.height, border, innerW, totalInnerH, bottomExtra);
+}
+
+// --- Режим "Коллаж" без обрезки (Justified Gallery) ---
+function drawCollageModeNoCrop(images) {
+  const W = 1080;
+  const pad = 30;
+  const gap = 16;
+  const innerW = W - pad * 2;
+  const ratios = images.map(img => img.width / img.height);
+
+  // Разбиваем на строки: по 2 фото, последнее может быть одно
+  const rows = [];
+  for (let i = 0; i < images.length; i += 2) {
+    rows.push(images.slice(i, i + 2).map((img, idx) => ({
+      img,
+      ratio: ratios[i + idx]
+    })));
+  }
+
+  const rowLayouts = [];
+
+  rows.forEach((row) => {
+    if (row.length === 2) {
+      // Оба фото в одной строке: одна высота, суммарная ширина = innerW
+      const H = (innerW - gap) / (row[0].ratio + row[1].ratio);
+      rowLayouts.push({
+        H,
+        items: [
+          { img: row[0].img, w: H * row[0].ratio, h: H },
+          { img: row[1].img, w: H * row[1].ratio, h: H }
+        ]
+      });
+    } else {
+      // Одно фото в строке: центрируем, ограничиваем высоту
+      const r = row[0].ratio;
+      let H = Math.min(innerW / r, 640);
+      let w = H * r;
+      if (w > innerW) {
+        w = innerW;
+        H = w / r;
+      }
+      rowLayouts.push({
+        H,
+        items: [{ img: row[0].img, w, h: H, centered: true }]
+      });
+    }
+  });
+
+  const totalH = pad * 2 + rowLayouts.reduce((sum, r) => sum + r.H, 0) + gap * (rowLayouts.length - 1);
+
+  canvas.width = W;
+  canvas.height = Math.round(totalH);
+
+  applyTemplateBackground(canvas.width, canvas.height);
+
+  let y = pad;
+
+  rowLayouts.forEach((row, rowIndex) => {
+    let x;
+    if (row.items[0].centered) {
+      x = pad + (innerW - row.items[0].w) / 2;
+    } else {
+      x = pad;
+    }
+
+    row.items.forEach((item, idx) => {
+      ctx.save();
+      roundRectPath(ctx, x, y, item.w, item.h, 14);
+      ctx.clip();
+      // Рисуем фото целиком по его пропорциям — без обрезки!
+      ctx.drawImage(item.img, x, y, item.w, item.h);
+      ctx.restore();
+
+      // Обводка ячейки
+      ctx.save();
+      roundRectPath(ctx, x, y, item.w, item.h, 14);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = currentTemplate === 'gold' ? '#d4af37' : 'rgba(0,0,0,0.08)';
+      ctx.stroke();
+      ctx.restore();
+
+      x += item.w + gap;
+    });
+
+    y += row.H + gap;
+  });
+
+  if (currentTemplate === 'film') {
+    drawFilmPerforation(canvas.width, canvas.height);
+  } else if (currentTemplate === 'gold') {
+    ctx.strokeStyle = '#d4af37';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(pad * 0.55, pad * 0.55, canvas.width - pad * 1.1, canvas.height - pad * 1.1);
+  } else if (currentTemplate === 'blur') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(pad * 0.55, pad * 0.55, canvas.width - pad * 1.1, canvas.height - pad * 1.1);
   }
 }
 
-// --- Вспомогательные функции отрисовки ---
+// --- Отрисовка со своей PNG-рамкой (без обрезки) ---
+async function drawWithCustomFrame(images, mode) {
+  const maxSide = 1400;
+  const scale = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
 
+  canvas.width = Math.round(customFrameImg.width * scale);
+  canvas.height = Math.round(customFrameImg.height * scale);
+
+  // Белый фон под прозрачными местами (для JPEG)
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const hole = customFrameHole || {
+    x: Math.round(canvas.width * 0.08),
+    y: Math.round(canvas.height * 0.08),
+    w: Math.round(canvas.width * 0.84),
+    h: Math.round(canvas.height * 0.84)
+  };
+
+  const hx = Math.round(hole.x * scale);
+  const hy = Math.round(hole.y * scale);
+  const hw = Math.round(hole.w * scale);
+  const hh = Math.round(hole.h * scale);
+
+  if (mode === 'frame') {
+    // Вертикальная стопка внутри окна PNG-рамки
+    const gap = 8;
+    const ratios = images.map(img => img.width / img.height);
+    let totalNatH = ratios.reduce((sum, r) => sum + hw / r, 0) + gap * (images.length - 1);
+    let fitScale = Math.min(1, hh / totalNatH);
+    let curW = hw * fitScale;
+    let curX = hx + (hw - curW) / 2;
+    let curY = hy + (hh - totalNatH * fitScale) / 2;
+
+    images.forEach((img, i) => {
+      const h = (hw / ratios[i]) * fitScale;
+      ctx.save();
+      roundRectPath(ctx, curX, curY, curW, h, 8);
+      ctx.clip();
+      ctx.drawImage(img, curX, curY, curW, h);
+      ctx.restore();
+      curY += h + gap * fitScale;
+    });
+  } else {
+    // Коллаж внутри окна PNG-рамки
+    drawCollageInsideBox(images, hx, hy, hw, hh);
+  }
+
+  // Накладываем саму PNG-рамку поверх
+  ctx.drawImage(customFrameImg, 0, 0, canvas.width, canvas.height);
+}
+
+function drawCollageInsideBox(images, bx, by, bw, bh) {
+  const gap = 8;
+  const ratios = images.map(img => img.width / img.height);
+  const rows = [];
+  for (let i = 0; i < images.length; i += 2) {
+    rows.push(images.slice(i, i + 2).map((img, idx) => ({
+      img,
+      ratio: ratios[i + idx]
+    })));
+  }
+
+  const rowH = [];
+  let totalH = 0;
+  rows.forEach(row => {
+    if (row.length === 2) {
+      const H = (bw - gap) / (row[0].ratio + row[1].ratio);
+      rowH.push(H);
+      totalH += H;
+    } else {
+      const H = Math.min(bw / row[0].ratio, bh * 0.5);
+      rowH.push(H);
+      totalH += H;
+    }
+  });
+  totalH += gap * (rows.length - 1);
+
+  const fit = Math.min(1, bh / totalH);
+  let curY = by + (bh - totalH * fit) / 2;
+
+  rows.forEach((row, rIdx) => {
+    const H = rowH[rIdx] * fit;
+    if (row.length === 2) {
+      const totalW = (row[0].ratio + row[1].ratio) * H + gap * fit;
+      let curX = bx + (bw - totalW) / 2;
+      row.forEach(item => {
+        const w = item.ratio * H;
+        ctx.save();
+        roundRectPath(ctx, curX, curY, w, H, 8);
+        ctx.clip();
+        ctx.drawImage(item.img, curX, curY, w, H);
+        ctx.restore();
+        curX += w + gap * fit;
+      });
+    } else {
+      const w = row[0].ratio * H;
+      const curX = bx + (bw - w) / 2;
+      ctx.save();
+      roundRectPath(ctx, curX, curY, w, H, 8);
+      ctx.clip();
+      ctx.drawImage(row[0].img, curX, curY, w, H);
+      ctx.restore();
+    }
+    curY += H + gap * fit;
+  });
+}
+
+// --- Автопоиск прозрачного окна в PNG-рамке ---
+function detectTransparentHole(img) {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0);
+
+  const w = c.width, h = c.height;
+  const data = x.getImageData(0, 0, w, h).data;
+  const alphaAt = (px, py) => data[(py * w + px) * 4 + 3];
+
+  // Заливка с краёв: помечаем внешнюю прозрачность
+  const outside = new Uint8Array(w * h);
+  const queue = [];
+  const push = (px, py) => {
+    const idx = py * w + px;
+    if (!outside[idx] && alphaAt(px, py) < 180) {
+      outside[idx] = 1;
+      queue.push(idx);
+    }
+  };
+
+  for (let px = 0; px < w; px++) { push(px, 0); push(px, h - 1); }
+  for (let py = 0; py < h; py++) { push(0, py); push(w - 1, py); }
+
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head++];
+    const px = idx % w;
+    const py = Math.floor(idx / w);
+    if (px > 0) push(px - 1, py);
+    if (px < w - 1) push(px + 1, py);
+    if (py > 0) push(px, py - 1);
+    if (py < h - 1) push(px, py + 1);
+  }
+
+  // Ищем внутренние прозрачные пиксели (не снаружи)
+  let minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const idx = py * w + px;
+      if (!outside[idx] && alphaAt(px, py) < 180) {
+        count++;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+  }
+
+  if (count > (w * h * 0.05)) {
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  }
+
+  // Если окно не найдено — берём отступ 8% от краёв
+  return {
+    x: Math.round(w * 0.08),
+    y: Math.round(h * 0.08),
+    w: Math.round(w * 0.84),
+    h: Math.round(h * 0.84)
+  };
+}
+
+// --- Вспомогательные функции ---
 function applyTemplateBackground(w, h) {
   if (currentTemplate === 'gold') {
     ctx.fillStyle = '#121212';
@@ -238,33 +437,15 @@ function applyTemplateBackground(w, h) {
   ctx.fillRect(0, 0, w, h);
 }
 
-function drawBaseForFrame(images, w, h) {
-  // Рисуем подложку под свою PNG-рамку
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-
-  const pad = Math.round(w * 0.08);
-  if (images.length === 1) {
-    drawImageCover(ctx, images[0], pad, pad, w - pad * 2, h - pad * 2);
-  } else {
-    const gap = 12;
-    const cellH = (h - pad * 2 - gap * (images.length - 1)) / images.length;
-    images.forEach((img, i) => {
-      drawImageCover(ctx, img, pad, pad + i * (cellH + gap), w - pad * 2, cellH);
-    });
-  }
-}
-
 function drawBuiltinOverlay(w, h, border, drawW, drawH, bottomExtra) {
   if (currentTemplate === 'polaroid') {
-    // Подпись снизу
     ctx.fillStyle = '#555';
-    ctx.font = `500 ${Math.round(w * 0.035)}px sans-serif`;
+    ctx.font = `500 ${Math.round(w * 0.032)}px sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText("Telegram Mini App • " + new Date().toLocaleDateString('ru-RU'), w / 2, h - bottomExtra * 0.45);
+    ctx.fillText("Telegram Mini App • " + new Date().toLocaleDateString('ru-RU'), w / 2, h - bottomExtra * 0.42);
   } else if (currentTemplate === 'gold') {
     ctx.strokeStyle = '#d4af37';
-    ctx.lineWidth = Math.max(4, w * 0.01);
+    ctx.lineWidth = Math.max(4, w * 0.009);
     ctx.strokeRect(border * 0.45, border * 0.45, w - border * 0.9, h - border * 0.9);
     ctx.lineWidth = Math.max(2, w * 0.004);
     ctx.strokeRect(border * 0.65, border * 0.65, w - border * 1.3, h - border * 1.3);
@@ -279,27 +460,12 @@ function drawBuiltinOverlay(w, h, border, drawW, drawH, bottomExtra) {
 
 function drawFilmPerforation(w, h) {
   ctx.fillStyle = '#ffffff';
-  const holeW = 16, holeH = 22, gap = 22;
-  const margin = 14;
+  const holeW = 14, holeH = 20, gap = 20;
+  const margin = 12;
   for (let y = margin; y < h - holeH; y += gap + holeH) {
     ctx.fillRect(margin, y, holeW, holeH);
     ctx.fillRect(w - margin - holeW, y, holeW, holeH);
   }
-}
-
-function drawImageCover(c, img, x, y, w, h) {
-  const imgRatio = img.width / img.height;
-  const boxRatio = w / h;
-  let sx = 0, sy = 0, sw = img.width, sh = img.height;
-
-  if (imgRatio > boxRatio) {
-    sw = img.height * boxRatio;
-    sx = (img.width - sw) / 2;
-  } else {
-    sh = img.width / boxRatio;
-    sy = (img.height - sh) / 2;
-  }
-  c.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
 function roundRectPath(c, x, y, w, h, r) {
@@ -312,8 +478,7 @@ function roundRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// --- 6. Кнопки скачивания и сохранения ---
-
+// --- Кнопки скачивания и сохранения ---
 downloadBtn.addEventListener('click', () => {
   const a = document.createElement('a');
   a.href = canvas.toDataURL('image/jpeg', 0.92);
@@ -358,7 +523,7 @@ sendBtn.addEventListener('click', async () => {
   sendBtn.textContent = "☁️ Сохранить в Диск/Таблицу";
 });
 
-// --- 7. Утилиты чтения файлов ---
+// --- Утилиты чтения файлов ---
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
