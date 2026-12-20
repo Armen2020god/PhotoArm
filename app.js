@@ -3,7 +3,7 @@ const tg = window.Telegram?.WebApp || { ready(){}, expand(){}, initDataUnsafe: {
 tg.ready();
 tg.expand();
 
-// Сразу убираем кнопку сохранения в Диск/Таблицу
+// Убираем старую кнопку сохранения в Диск/Таблицу, если она есть
 const sendBtn = document.getElementById('sendBtn');
 if (sendBtn) sendBtn.remove();
 
@@ -457,110 +457,242 @@ function roundRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// --- Скачивание фото на телефон ---
-downloadBtn.addEventListener('click', () => {
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
-  const filename = `photo_${Date.now()}.jpg`;
-  const blob = dataUrlToBlob(dataUrl);
-  const file = new File([blob], filename, { type: 'image/jpeg' });
-  const blobUrl = URL.createObjectURL(blob);
-
-  // Способ 1: нативное скачивание Telegram (Bot API 8.0+)
-  let tgStarted = false;
-  if (typeof tg.downloadFile === 'function') {
-    try {
-      tg.downloadFile({ url: dataUrl, file_name: filename });
-      tgStarted = true;
-    } catch (e) {}
-  }
-
-  // Способ 2: скачивание через Blob-ссылку
+// --- Загрузка фото во временное хранилище для получения https-ссылки ---
+async function uploadImage(blob, filename) {
+  // 1. Catbox
   try {
-    const a = document.createElement('a');
-    a.href = blobUrl;
-    a.download = filename;
-    a.target = '_blank';
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
-    }, 10000);
+    const form = new FormData();
+    form.append('reqtype', 'fileupload');
+    form.append('fileToUpload', blob, filename);
+    const res = await fetch('https://catbox.moe/user/api.php', { method: 'POST', body: form });
+    if (res.ok) {
+      const text = (await res.text()).trim();
+      if (text.startsWith('https://')) return text;
+    }
   } catch (e) {}
 
-  statusMsg.textContent = tgStarted
-    ? "Запрос на скачивание отправлен. Если файл не появился — сохрани фото из окна ниже."
-    : "Сохрани фото из окна ниже (долгое нажатие или кнопка «Поделиться»).";
+  // 2. Uguu
+  try {
+    const form = new FormData();
+    form.append('files[]', blob, filename);
+    const res = await fetch('https://uguu.se/upload?output=text', { method: 'POST', body: form });
+    if (res.ok) {
+      const text = (await res.text()).trim();
+      if (text.startsWith('https://')) return text;
+    }
+  } catch (e) {}
 
-  showSaveModal(dataUrl, file, filename);
+  // 3. Tmpfiles
+  try {
+    const form = new FormData();
+    form.append('file', blob, filename);
+    const res = await fetch('https://tmpfiles.org/api/v1/upload', { method: 'POST', body: form });
+    if (res.ok) {
+      const j = await res.json();
+      if (j && j.data && j.data.url) {
+        return j.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
+      }
+    }
+  } catch (e) {}
+
+  return null;
+}
+
+// --- Копирование PNG в буфер обмена ---
+function copyCanvasPngToClipboard() {
+  return new Promise((resolve) => {
+    canvas.toBlob(async (blob) => {
+      try {
+        if (navigator.clipboard && window.ClipboardItem) {
+          const item = new ClipboardItem({ 'image/png': blob });
+          await navigator.clipboard.write([item]);
+          resolve(true);
+        } else {
+          resolve(false);
+        }
+      } catch (e) {
+        resolve(false);
+      }
+    }, 'image/png');
+  });
+}
+
+// --- Нажатие на главную кнопку "Скачать фото" ---
+downloadBtn.addEventListener('click', () => {
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+  const blob = dataUrlToBlob(dataUrl);
+  const filename = `photo_${Date.now()}.jpg`;
+
+  showActionModal(dataUrl, blob, filename);
 });
 
-function showSaveModal(dataUrl, file, filename) {
+// --- Модальное окно с раздельными кнопками ---
+function showActionModal(dataUrl, blob, filename) {
   let modal = document.getElementById('saveModalOverlay');
-  if (!modal) {
-    modal = document.createElement('div');
-    modal.id = 'saveModalOverlay';
-    modal.style.cssText = `
-      position: fixed; inset: 0; z-index: 99999;
-      background: rgba(0,0,0,0.88);
-      display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      padding: 16px; box-sizing: border-box;
-      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-      color: #fff; overflow-y: auto;
-    `;
-    document.body.appendChild(modal);
-  }
+  if (modal) modal.remove();
+
+  modal = document.createElement('div');
+  modal.id = 'saveModalOverlay';
+  modal.style.cssText = `
+    position: fixed; inset: 0; z-index: 99999;
+    background: rgba(0,0,0,0.9);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: flex-start;
+    padding: 16px; box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #fff; overflow-y: auto;
+  `;
 
   modal.innerHTML = `
-    <div style="font-size:18px; font-weight:700; margin-bottom:8px; text-align:center;">
+    <div style="font-size:18px; font-weight:700; margin:6px 0 4px; text-align:center;">
       Фото готово!
     </div>
-    <div style="font-size:13px; color:#ccc; text-align:center; max-width:340px; margin-bottom:10px;">
-      Если файл не сохранился сам — <b>нажми и удерживай фото ниже</b> и выбери «Сохранить изображение», либо нажми кнопку «Поделиться / Сохранить».
+    <div id="modalStatus" style="font-size:13px; color:#b8d8ff; text-align:center; max-width:360px; margin-bottom:10px;">
+      Подготавливаю ссылку для сохранения...
     </div>
-    <img id="saveModalImg" src="${dataUrl}" style="
-      max-width:100%; max-height:52vh; border-radius:12px;
+    <img src="${dataUrl}" style="
+      max-width:100%; max-height:44vh; border-radius:12px;
       box-shadow: 0 6px 24px rgba(0,0,0,0.6);
       -webkit-touch-callout: default;
       user-select: auto;
       margin-bottom: 14px;
     ">
-    <button id="shareSaveBtn" style="
-      width:100%; max-width:340px; padding:14px; margin-bottom:10px;
-      background:#2ea6ff; color:#fff; border:none; border-radius:12px;
-      font-size:16px; font-weight:600;
-    ">📤 Поделиться / Сохранить</button>
-    <button id="closeSaveModalBtn" style="
-      width:100%; max-width:340px; padding:12px;
-      background:#333; color:#fff; border:none; border-radius:12px;
-      font-size:15px;
-    ">Закрыть</button>
+    <button id="savePhoneBtn" class="modal-btn" style="background:#2ea6ff;">💾 Сохранить на телефон</button>
+    <button id="shareBtn" class="modal-btn" style="background:#22c55e;">📤 Поделиться</button>
+    <button id="copyBtn" class="modal-btn" style="background:#7c3aed;">📋 Копировать фото</button>
+    <button id="openBrowserBtn" class="modal-btn" style="background:#475569;">🌐 Открыть в браузере</button>
+    <button id="closeModalBtn" class="modal-btn" style="background:#222; margin-top:6px;">Закрыть</button>
   `;
 
-  document.getElementById('shareSaveBtn').addEventListener('click', async () => {
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Моё фото' });
-        statusMsg.textContent = "Готово!";
-      } else if (navigator.share) {
-        await navigator.share({ title: 'Моё фото', text: filename });
-      } else {
-        // Резерв: открыть фото в новой вкладке / скачать
-        const a = document.createElement('a');
-        a.href = dataUrl;
-        a.download = filename;
-        a.click();
-      }
-    } catch (err) {
-      if (err && err.name !== 'AbortError') {
-        window.open(dataUrl, '_blank');
-      }
+  // Общие стили для кнопок
+  const style = document.createElement('style');
+  style.textContent = `
+    .modal-btn {
+      width: 100%; max-width: 360px; padding: 14px;
+      margin-bottom: 10px; border: none; border-radius: 12px;
+      color: #fff; font-size: 16px; font-weight: 600;
+      cursor: pointer;
     }
+    .modal-btn:disabled { opacity: 0.55; }
+  `;
+  document.head.appendChild(style);
+
+  document.body.appendChild(modal);
+
+  const modalStatus = document.getElementById('modalStatus');
+  const savePhoneBtn = document.getElementById('savePhoneBtn');
+  const shareBtn = document.getElementById('shareBtn');
+  const copyBtn = document.getElementById('copyBtn');
+  const openBrowserBtn = document.getElementById('openBrowserBtn');
+  const closeModalBtn = document.getElementById('closeModalBtn');
+
+  let uploadedUrl = null;
+  const uploadPromise = uploadImage(blob, filename).then(url => {
+    uploadedUrl = url;
+    if (url) {
+      modalStatus.textContent = "Ссылка готова. Выбери нужное действие.";
+    } else {
+      modalStatus.textContent = "Не удалось загрузить ссылку. Попробуй «Копировать фото» или «Открыть в браузере».";
+    }
+    return url;
   });
 
-  document.getElementById('closeSaveModalBtn').addEventListener('click', () => {
+  async function ensureUrl() {
+    if (uploadedUrl) return uploadedUrl;
+    modalStatus.textContent = "Жду загрузку ссылки...";
+    return await uploadPromise;
+  }
+
+  // 1. Сохранить на телефон
+  savePhoneBtn.addEventListener('click', async () => {
+    modalStatus.textContent = "Готовлю скачивание...";
+    const url = await ensureUrl();
+    if (!url) {
+      modalStatus.textContent = "Нет прямой ссылки. Нажми «Открыть в браузере» и сохрани фото там.";
+      return;
+    }
+
+    if (typeof tg.downloadFile === 'function') {
+      try {
+        tg.downloadFile({ url: url, file_name: filename });
+        modalStatus.textContent = "Скачивание запущено! Проверь папку «Загрузки» или уведомления Telegram.";
+        return;
+      } catch (e) {}
+    }
+
+    // Резерв
+    modalStatus.textContent = "Открываю фото в браузере для сохранения...";
+    if (typeof tg.openLink === 'function') tg.openLink(url);
+    else window.open(url, '_blank');
+  });
+
+  // 2. Поделиться
+  shareBtn.addEventListener('click', async () => {
+    modalStatus.textContent = "Готовлю отправку...";
+    const url = await ensureUrl();
+    if (!url) {
+      modalStatus.textContent = "Не удалось получить ссылку. Скопируй фото и вставь в чат вручную.";
+      return;
+    }
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Моё фото',
+          text: 'Фото из PhotoArm',
+          url: url
+        });
+        modalStatus.textContent = "Меню «Поделиться» открыто.";
+        return;
+      } catch (e) {}
+    }
+
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent('Моё фото из PhotoArm')}`;
+    if (typeof tg.openTelegramLink === 'function') {
+      tg.openTelegramLink(shareUrl);
+    } else if (typeof tg.openLink === 'function') {
+      tg.openLink(shareUrl);
+    } else {
+      window.open(shareUrl, '_blank');
+    }
+    modalStatus.textContent = "Открыто меню пересылки Telegram. Выбери чат или «Избранное».";
+  });
+
+  // 3. Копировать фото
+  copyBtn.addEventListener('click', async () => {
+    modalStatus.textContent = "Копирую фото в буфер обмена...";
+    const ok = await copyCanvasPngToClipboard();
+    if (ok) {
+      modalStatus.textContent = "Фото скопировано! Вставь его в чат Telegram (удерживай поле ввода → Вставить).";
+      return;
+    }
+
+    const url = await ensureUrl();
+    if (url) {
+      try {
+        await navigator.clipboard.writeText(url);
+        modalStatus.textContent = "Ссылка на фото скопирована в буфер обмена!";
+        return;
+      } catch (e) {}
+    }
+    modalStatus.textContent = "Копирование не поддерживается на этом устройстве. Используй «Открыть в браузере».";
+  });
+
+  // 4. Открыть в браузере
+  openBrowserBtn.addEventListener('click', async () => {
+    modalStatus.textContent = "Готовлю ссылку...";
+    const url = await ensureUrl();
+    if (!url) {
+      modalStatus.textContent = "Не удалось получить ссылку.";
+      return;
+    }
+    if (typeof tg.openLink === 'function') tg.openLink(url);
+    else window.open(url, '_blank');
+    modalStatus.textContent = "Фото открыто в браузере — нажми и удерживай его для сохранения.";
+  });
+
+  // 5. Закрыть
+  closeModalBtn.addEventListener('click', () => {
     modal.remove();
   });
 }
