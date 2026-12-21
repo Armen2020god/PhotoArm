@@ -67,10 +67,17 @@ const statusMsg = document.getElementById('statusMsg');
 
 const photoEditor = document.getElementById('photoEditor');
 const selectedLabel = document.getElementById('selectedLabel');
+
 const sizeSlider = document.getElementById('sizeSlider');
 const sizeValue = document.getElementById('sizeValue');
 const sizeMinusBtn = document.getElementById('sizeMinusBtn');
 const sizePlusBtn = document.getElementById('sizePlusBtn');
+
+const opacitySlider = document.getElementById('opacitySlider');
+const opacityValue = document.getElementById('opacityValue');
+const opacityMinusBtn = document.getElementById('opacityMinusBtn');
+const opacityPlusBtn = document.getElementById('opacityPlusBtn');
+
 const resetPhotoBtn = document.getElementById('resetPhotoBtn');
 const swapModeBtn = document.getElementById('swapModeBtn');
 const autoLayoutBtn = document.getElementById('autoLayoutBtn');
@@ -81,12 +88,11 @@ const editorHint = document.getElementById('editorHint');
 // --- Константы ---
 const MAX_PHOTOS = 15;
 const STAGE_W = 1000;
-const STAGE_H = 1100;
+const STAGE_H = 1000;
 const SNAP_GAP = 16;
 const SNAP_THRESHOLD = 28;
 
 // --- Состояние ---
-// Фото: { dataUrl, img, aspect, scale, x, y, w, h }
 let photos = [];
 let customFrameImg = null;
 let customFrameHole = null;
@@ -98,11 +104,14 @@ let dragState = null;
 let activeSnap = null;
 let renderScheduled = false;
 
-// Вспомогательный офскрин для адаптивной рамки
 const maskCanvas = document.createElement('canvas');
 const maskCtx = maskCanvas.getContext('2d');
 const frameCanvas = document.createElement('canvas');
 const frameCtx = frameCanvas.getContext('2d');
+const borderMaskCanvas = document.createElement('canvas');
+const borderMaskCtx = borderMaskCanvas.getContext('2d');
+const finalCanvas = document.createElement('canvas');
+const finalCtx = finalCanvas.getContext('2d');
 
 // --- 1. Загрузка фото ---
 fileInput.addEventListener('change', async (e) => {
@@ -117,19 +126,20 @@ fileInput.addEventListener('change', async (e) => {
       const dataUrl = await fileToDataUrl(file);
       const img = await loadImageFromSrc(dataUrl);
       const aspect = img.width / img.height;
-      const scale = 1.0;
       loaded.push({
         dataUrl,
         img,
         aspect,
-        scale,
+        scale: 1.0,
+        opacity: 1.0,
+        baseW: 200,
         x: 0,
         y: 0,
         w: 0,
         h: 0
       });
     } catch (err) {
-      console.warn("Ошибка загрузки файла", err);
+      console.warn("Ошибка загрузки", err);
     }
   }
 
@@ -150,53 +160,69 @@ fileInput.addEventListener('change', async (e) => {
   updatePhotoEditorUI();
   renderAll();
 
-  statusMsg.textContent = `Загружено фото: ${photos.length}. Перетаскивай их по полю.`;
+  statusMsg.textContent = `Загружено: ${photos.length}. Выбери фото и двигай по полю.`;
 });
 
-// --- 2. Автоматическая раскладка (без обрезки) ---
+// --- 2. Авто-раскладка ---
 function autoArrangePhotos() {
   const N = photos.length;
   if (!N) return;
 
+  const mode = document.querySelector('input[name="mode"]:checked')?.value || 'frame';
+
   let cols = 1;
-  if (N <= 2) cols = 1;
-  else if (N <= 4) cols = 2;
-  else if (N <= 9) cols = 2;
-  else cols = 3;
+  if (mode === 'frame') {
+    cols = N <= 3 ? 1 : (N <= 8 ? 2 : 3);
+  } else {
+    cols = N === 1 ? 1 : (N <= 4 ? 2 : 3);
+  }
 
-  const rows = Math.ceil(N / cols);
   const gap = SNAP_GAP;
-  const marginX = 70;
-  const marginY = 70;
-  const availW = STAGE_W - marginX * 2;
-  const availH = STAGE_H - marginY * 2;
+  const margin = 90;
+  const availW = STAGE_W - margin * 2;
+  const availH = STAGE_H - margin * 2;
 
-  const cellW = (availW - gap * (cols - 1)) / cols;
-  const cellH = (availH - gap * (rows - 1)) / rows;
+  const rowsData = [];
+  let idx = 0;
+  while (idx < N) {
+    const chunk = photos.slice(idx, idx + cols);
+    idx += cols;
 
-  photos.forEach((p, idx) => {
-    p.scale = 1.0;
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
+    const maxW = (availW - gap * (cols - 1)) / cols;
+    const maxH = (availH / Math.max(1, Math.ceil(N / cols))) - gap;
 
-    // Подгоняем размер так, чтобы фото целиком влезало в свою ячейку
-    const maxW = cellW;
-    const maxH = cellH;
-    let w = maxW;
-    let h = w / p.aspect;
-    if (h > maxH) {
-      h = maxH;
-      w = h * p.aspect;
-    }
+    const tempSizes = chunk.map(p => {
+      let w = maxW;
+      let h = w / p.aspect;
+      if (h > maxH) {
+        h = maxH;
+        w = h * p.aspect;
+      }
+      return { p, w, h };
+    });
 
-    p.w = w;
-    p.h = h;
+    const rowH = Math.max(...tempSizes.map(s => s.h));
+    const rowW = tempSizes.reduce((sum, s) => sum + s.w, 0) + gap * (chunk.length - 1);
+    rowsData.push({ items: tempSizes, rowH, rowW });
+  }
 
-    const cellX = marginX + col * (cellW + gap);
-    const cellY = marginY + row * (cellH + gap);
+  const totalH = rowsData.reduce((s, r) => s + r.rowH, 0) + gap * (rowsData.length - 1);
+  let curY = (STAGE_H - totalH) / 2;
 
-    p.x = cellX + (cellW - w) / 2;
-    p.y = cellY + (cellH - h) / 2;
+  rowsData.forEach((row) => {
+    let curX = (STAGE_W - row.rowW) / 2;
+    row.items.forEach((it) => {
+      const p = it.p;
+      p.scale = 1.0;
+      p.opacity = p.opacity ?? 1.0;
+      p.baseW = it.w;
+      p.w = it.w;
+      p.h = it.h;
+      p.x = curX;
+      p.y = curY + (row.rowH - it.h) / 2;
+      curX += it.w + gap;
+    });
+    curY += row.rowH + gap;
   });
 }
 
@@ -266,6 +292,7 @@ function removePhoto(idx) {
 document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', () => {
     autoArrangePhotos();
+    updatePhotoEditorUI();
     renderAll();
   });
 });
@@ -296,7 +323,7 @@ frameInput.addEventListener('change', async (e) => {
   renderAll();
 });
 
-// --- 5. Редактор ---
+// --- 5. Редактор выбранного фото ---
 function updatePhotoEditorUI() {
   if (!photos.length) {
     photoEditor.classList.add('hidden');
@@ -305,18 +332,23 @@ function updatePhotoEditorUI() {
 
   photoEditor.classList.remove('hidden');
   const p = photos[selectedIndex];
+
   selectedLabel.textContent = `Фото №${selectedIndex + 1} из ${photos.length}`;
 
-  const pct = Math.round(p.scale * 100);
-  sizeSlider.value = Math.max(30, Math.min(250, pct));
-  sizeValue.textContent = `${Math.round(p.scale * 100)}%`;
+  const sizePct = Math.round((p.scale ?? 1) * 100);
+  sizeSlider.value = Math.max(30, Math.min(250, sizePct));
+  sizeValue.textContent = `${sizePct}%`;
+
+  const opPct = Math.round((p.opacity ?? 1) * 100);
+  opacitySlider.value = Math.max(10, Math.min(100, opPct));
+  opacityValue.textContent = `${opPct}%`;
 
   layerUpBtn.disabled = selectedIndex === photos.length - 1;
   layerDownBtn.disabled = selectedIndex === 0;
 }
 
-function applyScaleToSelected(newScale) {
-  const p = photos[selectedIndex];
+function applyPhotoScale(idx, newScale) {
+  const p = photos[idx];
   if (!p) return;
 
   const clamped = Math.max(0.3, Math.min(2.5, newScale));
@@ -324,16 +356,10 @@ function applyScaleToSelected(newScale) {
   const cy = p.y + p.h / 2;
 
   p.scale = clamped;
-  // Базовый размер берем из текущего отношения w / scale или пересчитываем
-  // Чтобы не накапливать погрешность, храним baseW пропорционально размеру ячейки:
-  const baseW = p.baseW || (p.w / (p.lastScale || 1));
-  p.baseW = baseW;
-  p.lastScale = clamped;
-
-  p.w = baseW * clamped;
+  if (!p.baseW) p.baseW = p.w;
+  p.w = p.baseW * clamped;
   p.h = p.w / p.aspect;
 
-  // Сохраняем центр при изменении размера
   p.x = cx - p.w / 2;
   p.y = cy - p.h / 2;
 
@@ -341,45 +367,75 @@ function applyScaleToSelected(newScale) {
   scheduleRender();
 }
 
-// Инициализируем baseW и lastScale при первом использовании
-function ensureBaseSize(p) {
-  if (!p.baseW) {
-    p.baseW = p.w;
-    p.lastScale = 1;
-  }
-}
-
 sizeSlider.addEventListener('input', () => {
   const p = photos[selectedIndex];
   if (!p) return;
-  ensureBaseSize(p);
-  const val = Number(sizeSlider.value) / 100;
-  p.scale = val;
-  applyScaleToSelected(val);
+  applyPhotoScale(selectedIndex, Number(sizeSlider.value) / 100);
 });
 
 sizeMinusBtn.addEventListener('click', () => {
   const p = photos[selectedIndex];
   if (!p) return;
-  ensureBaseSize(p);
-  const next = p.scale - 0.1;
+  const next = Math.round((p.scale - 0.1) * 100) / 100;
+  applyPhotoScale(selectedIndex, next);
   sizeSlider.value = Math.round(next * 100);
-  p.scale = next;
-  applyScaleToSelected(next);
 });
 
 sizePlusBtn.addEventListener('click', () => {
   const p = photos[selectedIndex];
   if (!p) return;
-  ensureBaseSize(p);
-  const next = p.scale + 0.1;
+  const next = Math.round((p.scale + 0.1) * 100) / 100;
+  applyPhotoScale(selectedIndex, next);
   sizeSlider.value = Math.round(next * 100);
-  p.scale = next;
-  applyScaleToSelected(next);
+});
+
+function applyPhotoOpacity(idx, newOpacity) {
+  const p = photos[idx];
+  if (!p) return;
+
+  const clamped = Math.max(0.1, Math.min(1.0, newOpacity));
+  p.opacity = clamped;
+
+  opacityValue.textContent = `${Math.round(clamped * 100)}%`;
+  scheduleRender();
+}
+
+opacitySlider.addEventListener('input', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  applyPhotoOpacity(selectedIndex, Number(opacitySlider.value) / 100);
+});
+
+opacityMinusBtn.addEventListener('click', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  const next = Math.max(0.1, Math.round(((p.opacity ?? 1) - 0.1) * 100) / 100);
+  applyPhotoOpacity(selectedIndex, next);
+  opacitySlider.value = Math.round(next * 100);
+});
+
+opacityPlusBtn.addEventListener('click', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  const next = Math.min(1.0, Math.round(((p.opacity ?? 1) + 0.1) * 100) / 100);
+  applyPhotoOpacity(selectedIndex, next);
+  opacitySlider.value = Math.round(next * 100);
 });
 
 resetPhotoBtn.addEventListener('click', () => {
-  autoArrangePhotos();
+  const p = photos[selectedIndex];
+  if (!p) return;
+
+  const cx = p.x + p.w / 2;
+  const cy = p.y + p.h / 2;
+
+  p.scale = 1.0;
+  p.opacity = 1.0;
+  p.w = p.baseW;
+  p.h = p.w / p.aspect;
+  p.x = cx - p.w / 2;
+  p.y = cy - p.h / 2;
+
   updatePhotoEditorUI();
   renderAll();
 });
@@ -388,6 +444,7 @@ autoLayoutBtn.addEventListener('click', () => {
   autoArrangePhotos();
   updatePhotoEditorUI();
   renderAll();
+  statusMsg.textContent = "Фото выстроены по центру автоматически";
 });
 
 layerUpBtn.addEventListener('click', () => {
@@ -412,7 +469,7 @@ layerDownBtn.addEventListener('click', () => {
   renderAll();
 });
 
-// --- Режим обмена местами ---
+// --- Обмен местами ---
 function updateSwapButtonUI() {
   if (swapMode) {
     swapModeBtn.classList.add('active');
@@ -439,6 +496,7 @@ function handleSwapClick(idx) {
     selectedIndex = idx;
     updateSwapButtonUI();
     updateThumbsUI();
+    updatePhotoEditorUI();
     drawOverlay();
     return;
   }
@@ -451,7 +509,6 @@ function handleSwapClick(idx) {
     return;
   }
 
-  // Меняем позиции двух фото
   const a = photos[swapFirstIndex];
   const b = photos[idx];
 
@@ -464,13 +521,14 @@ function handleSwapClick(idx) {
   selectedIndex = idx;
   swapMode = false;
   swapFirstIndex = null;
+
   updateSwapButtonUI();
   updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
 }
 
-// --- 6. Отрисовка ---
+// --- 6. Отрисовка предпросмотра ---
 function scheduleRender() {
   if (renderScheduled) return;
   renderScheduled = true;
@@ -488,40 +546,164 @@ function renderAll() {
   overlayCanvas.width = STAGE_W;
   overlayCanvas.height = STAGE_H;
 
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, STAGE_W, STAGE_H);
 
-  const mode = document.querySelector('input[name="mode"]:checked').value;
-
   if (currentTemplate === 'custom' && customFrameImg) {
-    drawCustomTemplateScene();
+    drawCustomScene(ctx, STAGE_W, STAGE_H);
   } else {
-    // Сначала рисуем адаптивную рамку вокруг фактического расположения фото
-    drawAdaptiveFrame(ctx, STAGE_W, STAGE_H);
+    drawTemplateBackground(ctx, STAGE_W, STAGE_H);
 
-    // Затем рисуем фото с учётом слоёв (порядка в массиве)
-    photos.forEach((p) => {
-      drawPhotoItem(ctx, p);
-    });
+    const pad = getTemplatePad(currentTemplate);
+    drawAdaptiveBacking(ctx, STAGE_W, STAGE_H, 1, 0, 0, pad);
 
-    // Дополнительные элементы шаблона
+    photos.forEach((p) => drawPhotoItem(ctx, p));
     drawTemplateForeground(ctx, STAGE_W, STAGE_H);
   }
 
   drawOverlay();
 }
 
-// --- Отрисовка одного фото ---
-function drawPhotoItem(c, p) {
+function drawTemplateBackground(c, W, H) {
   c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+
+  if (currentTemplate === 'gold') {
+    c.fillStyle = '#121214';
+    c.fillRect(0, 0, W, H);
+  } else if (currentTemplate === 'film') {
+    c.fillStyle = '#0e0e11';
+    c.fillRect(0, 0, W, H);
+  } else if (currentTemplate === 'blur') {
+    const bg = photos[selectedIndex] || photos[0];
+    c.fillStyle = '#d8d8e0';
+    c.fillRect(0, 0, W, H);
+
+    if (bg && bg.img) {
+      const iw = bg.img.width;
+      const ih = bg.img.height;
+      const sc = Math.max(W / iw, H / ih);
+      const dw = iw * sc;
+      const dh = ih * sc;
+      const dx = (W - dw) / 2;
+      const dy = (H - dh) / 2;
+
+      try {
+        c.save();
+        c.filter = 'blur(28px) brightness(0.9)';
+        c.drawImage(bg.img, dx, dy, dw, dh);
+        c.restore();
+      } catch (e) {
+        c.drawImage(bg.img, dx, dy, dw, dh);
+      }
+    }
+  } else {
+    c.fillStyle = '#ffffff';
+    c.fillRect(0, 0, W, H);
+  }
+
+  c.restore();
+}
+
+function getTemplatePad(tpl) {
+  if (tpl === 'polaroid') return 34;
+  if (tpl === 'gold') return 40;
+  if (tpl === 'film') return 42;
+  if (tpl === 'blur') return 28;
+  return 32;
+}
+
+function drawAdaptiveBacking(c, canvasW, canvasH, scale, tx, ty, pad) {
+  if (!photos.length) return;
+
+  maskCanvas.width = canvasW;
+  maskCanvas.height = canvasH;
+  maskCtx.clearRect(0, 0, canvasW, canvasH);
+  maskCtx.save();
+  maskCtx.setTransform(scale, 0, 0, scale, tx, ty);
+  maskCtx.fillStyle = '#ffffff';
+
+  photos.forEach(p => {
+    const x = p.x - pad;
+    const y = p.y - pad;
+    const w = p.w + pad * 2;
+    const h = p.h + pad * 2;
+    roundRectPath(maskCtx, x, y, w, h, 26 + pad * 0.5);
+    maskCtx.fill();
+  });
+  maskCtx.restore();
+
+  let fillColor = '#ffffff';
+  let borderColor = '#e6e6ef';
+  let borderWidth = 2;
+
+  if (currentTemplate === 'polaroid') {
+    fillColor = '#ffffff';
+    borderColor = '#e6e6ef';
+    borderWidth = 2;
+  } else if (currentTemplate === 'gold') {
+    fillColor = '#1c1c20';
+    borderColor = '#d4af37';
+    borderWidth = 4;
+  } else if (currentTemplate === 'film') {
+    fillColor = '#1a1a1f';
+    borderColor = '#2e2e36';
+    borderWidth = 3;
+  } else if (currentTemplate === 'blur') {
+    fillColor = 'rgba(255,255,255,0.78)';
+    borderColor = 'rgba(255,255,255,0.95)';
+    borderWidth = 3;
+  }
+
+  frameCanvas.width = canvasW;
+  frameCanvas.height = canvasH;
+  frameCtx.clearRect(0, 0, canvasW, canvasH);
+  frameCtx.drawImage(maskCanvas, 0, 0);
+  frameCtx.globalCompositeOperation = 'source-in';
+  frameCtx.fillStyle = fillColor;
+  frameCtx.fillRect(0, 0, canvasW, canvasH);
+  frameCtx.globalCompositeOperation = 'source-over';
+
+  borderMaskCanvas.width = canvasW;
+  borderMaskCanvas.height = canvasH;
+  borderMaskCtx.clearRect(0, 0, canvasW, canvasH);
+  borderMaskCtx.drawImage(maskCanvas, 0, 0);
+  borderMaskCtx.globalCompositeOperation = 'source-in';
+  borderMaskCtx.fillStyle = borderColor;
+  borderMaskCtx.fillRect(0, 0, canvasW, canvasH);
+  borderMaskCtx.globalCompositeOperation = 'source-over';
+
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+
+  if (borderWidth > 0) {
+    const bw = Math.max(1, borderWidth * scale);
+    for (let a = 0; a < 8; a++) {
+      const ang = (Math.PI * 2 / 8) * a;
+      const dx = Math.cos(ang) * bw;
+      const dy = Math.sin(ang) * bw;
+      c.drawImage(borderMaskCanvas, dx, dy);
+    }
+  }
+
+  c.drawImage(frameCanvas, 0, 0);
+  c.restore();
+}
+
+function drawPhotoItem(c, p) {
+  const alpha = p.opacity ?? 1;
+
+  c.save();
+  c.globalAlpha = alpha;
   roundRectPath(c, p.x, p.y, p.w, p.h, 14);
   c.clip();
   c.drawImage(p.img, p.x, p.y, p.w, p.h);
   c.restore();
 
-  // Тонкая окантовка каждого фото
   c.save();
+  c.globalAlpha = Math.min(1, alpha + 0.15);
   roundRectPath(c, p.x, p.y, p.w, p.h, 14);
-  c.lineWidth = 3;
+  c.lineWidth = 2.5;
   c.strokeStyle = currentTemplate === 'gold'
     ? '#d4af37'
     : 'rgba(0,0,0,0.08)';
@@ -529,208 +711,98 @@ function drawPhotoItem(c, p) {
   c.restore();
 }
 
-// --- Адаптивная нестандартная рамка вокруг группы фото ---
-function drawAdaptiveFrame(c, W, H) {
+function drawTemplateForeground(c, canvasW, canvasH) {
   if (!photos.length) return;
-
-  const pad = currentTemplate === 'polaroid'
-    ? 40
-    : currentTemplate === 'gold'
-      ? 46
-      : currentTemplate === 'film'
-        ? 48
-        : 34;
-
-  // Рисуем маску из всех фото, увеличенных на pad
-  maskCanvas.width = W;
-  maskCanvas.height = H;
-  maskCtx.clearRect(0, 0, W, H);
-
-  maskCtx.fillStyle = '#ffffff';
-  photos.forEach(p => {
-    const x = p.x - pad;
-    const y = p.y - pad;
-    const w = p.w + pad * 2;
-    const h = p.h + pad * 2;
-    roundRectPath(maskCtx, x, y, w, h, 26);
-    maskCtx.fill();
-  });
-
-  // Определяем цвета шаблона
-  let fillColor = '#ffffff';
-  let strokeColor = '#e2e2ea';
-  let strokeWidth = 0;
-
-  if (currentTemplate === 'polaroid') {
-    fillColor = '#ffffff';
-    strokeColor = '#e4e4eb';
-    strokeWidth = 4;
-  } else if (currentTemplate === 'gold') {
-    fillColor = '#141414';
-    strokeColor = '#d4af37';
-    strokeWidth = 8;
-  } else if (currentTemplate === 'film') {
-    fillColor = '#111111';
-    strokeColor = '#111111';
-    strokeWidth = 6;
-  } else if (currentTemplate === 'blur') {
-    fillColor = 'rgba(255,255,255,0.92)';
-    strokeColor = 'rgba(255,255,255,0.98)';
-    strokeWidth = 6;
-  }
-
-  // Копируем маску в цветной слой
-  frameCanvas.width = W;
-  frameCanvas.height = H;
-  frameCtx.clearRect(0, 0, W, H);
-
-  // Заливка внутренней области
-  frameCtx.drawImage(maskCanvas, 0, 0);
-  frameCtx.globalCompositeOperation = 'source-in';
-  frameCtx.fillStyle = fillColor;
-  frameCtx.fillRect(0, 0, W, H);
-  frameCtx.globalCompositeOperation = 'source-over';
-
-  // Внешняя обводка по контуру (8 направлений)
-  if (strokeWidth > 0) {
-    const coloredMask = document.createElement('canvas');
-    coloredMask.width = W;
-    coloredMask.height = H;
-    const cmCtx = coloredMask.getContext('2d');
-    cmCtx.drawImage(maskCanvas, 0, 0);
-    cmCtx.globalCompositeOperation = 'source-in';
-    cmCtx.fillStyle = strokeColor;
-    cmCtx.fillRect(0, 0, W, H);
-
-    for (let a = 0; a < 8; a++) {
-      const angle = (Math.PI * 2 / 8) * a;
-      const dx = Math.cos(angle) * strokeWidth;
-      const dy = Math.sin(angle) * strokeWidth;
-      c.drawImage(coloredMask, dx, dy);
-    }
-  }
-
-  // Рисуем саму залитую форму поверх обводки
-  c.drawImage(frameCanvas, 0, 0);
-}
-
-// --- Дополнительные эффекты поверх фото ---
-function drawTemplateForeground(c, W, H) {
-  if (!photos.length) return;
-
-  if (currentTemplate === 'polaroid') {
-    // Подпись под самой нижней точкой группы фото
-    let maxY = 0;
-    photos.forEach(p => { if (p.y + p.h > maxY) maxY = p.y + p.h; });
-
-    c.fillStyle = '#666';
-    c.font = '500 26px sans-serif';
-    c.textAlign = 'center';
-    c.fillText("Photo Studio • " + new Date().toLocaleDateString('ru-RU'), W / 2, Math.min(H - 16, maxY + 62));
-  } else if (currentTemplate === 'film') {
-    // Перфорация по краям общего холста / вокруг группы
-    drawFilmPerforation(c, W, H);
+  if (currentTemplate === 'film') {
+    drawFilmPerforation(c, canvasW, canvasH);
   }
 }
 
 function drawFilmPerforation(c, W, H) {
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
   c.fillStyle = '#ffffff';
-  const holeW = 14, holeH = 20, gap = 22;
+  const holeW = 14, holeH = 20, gap = 24;
   const margin = 10;
   for (let y = margin; y < H - holeH; y += gap + holeH) {
     c.fillRect(margin, y, holeW, holeH);
     c.fillRect(W - margin - holeW, y, holeW, holeH);
   }
+  c.restore();
 }
 
-// --- Своя PNG-рамка ---
-function drawCustomTemplateScene() {
+function drawCustomScene(c, W, H) {
   if (!customFrameImg) return;
 
-  const maxSide = 1400;
-  const scale = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
+  const scale = Math.min(W / customFrameImg.width, H / customFrameImg.height);
   const fw = Math.round(customFrameImg.width * scale);
   const fh = Math.round(customFrameImg.height * scale);
+  const ox = (W - fw) / 2;
+  const oy = (H - fh) / 2;
 
-  canvas.width = fw;
-  canvas.height = fh;
-  overlayCanvas.width = fw;
-  overlayCanvas.height = fh;
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, fw, fh);
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = '#ffffff';
+  c.fillRect(0, 0, W, H);
+  c.restore();
 
   const hole = customFrameHole || {
-    x: Math.round(fw * 0.08),
-    y: Math.round(fh * 0.08),
-    w: Math.round(fw * 0.84),
-    h: Math.round(fh * 0.84)
+    x: Math.round(customFrameImg.width * 0.08),
+    y: Math.round(customFrameImg.height * 0.08),
+    w: Math.round(customFrameImg.width * 0.84),
+    h: Math.round(customFrameImg.height * 0.84)
   };
 
-  // Масштабируем координаты фото из STAGE_W/H внутрь окна PNG-рамки
-  const hx = Math.round(hole.x * scale);
-  const hy = Math.round(hole.y * scale);
-  const hw = Math.round(hole.w * scale);
-  const hh = Math.round(hole.h * scale);
+  const hx = ox + hole.x * scale;
+  const hy = oy + hole.y * scale;
+  const hw = hole.w * scale;
+  const hh = hole.h * scale;
 
-  const sx = hw / STAGE_W;
-  const sy = hh / STAGE_H;
+  const bbox = computeBBox();
+  const bw = Math.max(1, bbox.maxX - bbox.minX);
+  const bh = Math.max(1, bbox.maxY - bbox.minY);
+  const fit = Math.min(hw / bw, hh / bh);
+  const cx = (bbox.minX + bbox.maxX) / 2;
+  const cy = (bbox.minY + bbox.maxY) / 2;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(hx, hy, hw, hh);
-  ctx.clip();
+  const photoTx = (hx + hw / 2) - cx * fit;
+  const photoTy = (hy + hh / 2) - cy * fit;
 
-  photos.forEach(p => {
-    const px = hx + p.x * sx;
-    const py = hy + p.y * sy;
-    const pw = p.w * sx;
-    const ph = p.h * sy;
+  c.save();
+  c.beginPath();
+  c.rect(hx, hy, hw, hh);
+  c.clip();
+  c.setTransform(fit, 0, 0, fit, photoTx, photoTy);
+  photos.forEach(p => drawPhotoItem(c, p));
+  c.restore();
 
-    ctx.save();
-    roundRectPath(ctx, px, py, pw, ph, 8);
-    ctx.clip();
-    ctx.drawImage(p.img, px, py, pw, ph);
-    ctx.restore();
-  });
-
-  ctx.restore();
-
-  ctx.drawImage(customFrameImg, 0, 0, fw, fh);
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.drawImage(customFrameImg, ox, oy, fw, fh);
+  c.restore();
 }
 
-// --- Слой выделения и подсказок (не попадает в итог) ---
 function drawOverlay() {
   octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
   if (!photos.length) return;
 
-  const scaleX = overlayCanvas.width / STAGE_W;
-  const scaleY = overlayCanvas.height / STAGE_H;
-
-  // Рисуем номера и рамки
   photos.forEach((p, idx) => {
-    const x = p.x * scaleX;
-    const y = p.y * scaleY;
-    const w = p.w * scaleX;
-    const h = p.h * scaleY;
-
-    // Номер фото
     const badgeR = 15;
     octx.save();
     octx.beginPath();
-    octx.arc(x + badgeR + 6, y + badgeR + 6, badgeR, 0, Math.PI * 2);
+    octx.arc(p.x + badgeR + 6, p.y + badgeR + 6, badgeR, 0, Math.PI * 2);
     octx.fillStyle = 'rgba(0,0,0,0.62)';
     octx.fill();
     octx.fillStyle = '#fff';
     octx.font = '700 16px sans-serif';
     octx.textAlign = 'center';
     octx.textBaseline = 'middle';
-    octx.fillText(String(idx + 1), x + badgeR + 6, y + badgeR + 7);
+    octx.fillText(String(idx + 1), p.x + badgeR + 6, p.y + badgeR + 7);
     octx.restore();
 
     if (idx === selectedIndex) {
       octx.save();
-      roundRectPath(octx, x, y, w, h, 14 * scaleX);
+      roundRectPath(octx, p.x, p.y, p.w, p.h, 14);
       octx.lineWidth = 5;
       octx.strokeStyle = swapMode ? '#22c55e' : '#2ea6ff';
       octx.stroke();
@@ -739,7 +811,7 @@ function drawOverlay() {
 
     if (swapFirstIndex === idx) {
       octx.save();
-      roundRectPath(octx, x, y, w, h, 14 * scaleX);
+      roundRectPath(octx, p.x, p.y, p.w, p.h, 14);
       octx.lineWidth = 6;
       octx.strokeStyle = '#22c55e';
       octx.setLineDash([12, 8]);
@@ -748,32 +820,28 @@ function drawOverlay() {
     }
   });
 
-  // Линии примагничивания
   if (activeSnap) {
     octx.save();
     octx.strokeStyle = '#22c55e';
     octx.lineWidth = 4;
     octx.setLineDash([10, 8]);
-
     if (activeSnap.x !== null) {
-      const lx = activeSnap.x * scaleX;
       octx.beginPath();
-      octx.moveTo(lx, 0);
-      octx.lineTo(lx, overlayCanvas.height);
+      octx.moveTo(activeSnap.x, 0);
+      octx.lineTo(activeSnap.x, overlayCanvas.height);
       octx.stroke();
     }
     if (activeSnap.y !== null) {
-      const ly = activeSnap.y * scaleY;
       octx.beginPath();
-      octx.moveTo(0, ly);
-      octx.lineTo(overlayCanvas.width, ly);
+      octx.moveTo(0, activeSnap.y);
+      octx.lineTo(overlayCanvas.width, activeSnap.y);
       octx.stroke();
     }
     octx.restore();
   }
 }
 
-// --- 7. Перемещение, примагничивание и выбор на канвасе ---
+// --- 7. Перемещение и примагничивание ---
 function getCanvasPoint(clientX, clientY) {
   const rect = overlayCanvas.getBoundingClientRect();
   return {
@@ -783,7 +851,6 @@ function getCanvasPoint(clientX, clientY) {
 }
 
 function hitTestPhoto(pt) {
-  // Проверяем сверху вниз (последние в массиве — выше по слою)
   for (let i = photos.length - 1; i >= 0; i--) {
     const p = photos[i];
     if (pt.x >= p.x && pt.x <= p.x + p.w && pt.y >= p.y && pt.y <= p.y + p.h) {
@@ -796,7 +863,6 @@ function hitTestPhoto(pt) {
 function startDrag(clientX, clientY) {
   const pt = getCanvasPoint(clientX, clientY);
   const idx = hitTestPhoto(pt);
-
   if (idx === null) return;
 
   if (swapMode) {
@@ -828,11 +894,9 @@ function moveDrag(clientX, clientY, event) {
   let nx = pt.x - dragState.offsetX;
   let ny = pt.y - dragState.offsetY;
 
-  // Границы поля с небольшим запасом
-  nx = Math.max(-p.w * 0.4, Math.min(STAGE_W - p.w * 0.6, nx));
-  ny = Math.max(-p.h * 0.4, Math.min(STAGE_H - p.h * 0.6, ny));
+  nx = Math.max(-p.w * 0.25, Math.min(STAGE_W - p.w * 0.75, nx));
+  ny = Math.max(-p.h * 0.25, Math.min(STAGE_H - p.h * 0.75, ny));
 
-  // Магнитное примагничивание к соседним фото
   let bestDx = Infinity;
   let bestDy = Infinity;
   let snapX = null;
@@ -842,25 +906,24 @@ function moveDrag(clientX, clientY, event) {
     if (idx === dragState.index) return;
 
     const candX = [
-      other.x + other.w + SNAP_GAP,      // справа вплотную
-      other.x - p.w - SNAP_GAP,         // слева вплотную
-      other.x,                          // по левому краю
-      other.x + other.w - p.w,          // по правому краю
-      other.x + (other.w - p.w) / 2     // по центру X
+      other.x + other.w + SNAP_GAP,
+      other.x - p.w - SNAP_GAP,
+      other.x,
+      other.x + other.w - p.w,
+      other.x + (other.w - p.w) / 2
     ];
 
     const candY = [
-      other.y + other.h + SNAP_GAP,     // снизу вплотную
-      other.y - p.h - SNAP_GAP,         // сверху вплотную
-      other.y,                          // по верхнему краю
-      other.y + other.h - p.h,          // по нижнему краю
-      other.y + (other.h - p.h) / 2     // по центру Y
+      other.y + other.h + SNAP_GAP,
+      other.y - p.h - SNAP_GAP,
+      other.y,
+      other.y + other.h - p.h,
+      other.y + (other.h - p.h) / 2
     ];
 
     candX.forEach(cx => {
       const d = Math.abs(nx - cx);
       if (d < SNAP_THRESHOLD && d < bestDx) {
-        // Проверяем, что по Y фото рядом или пересекается
         const yOverlap = (ny < other.y + other.h + 120) && (ny + p.h > other.y - 120);
         if (yOverlap) {
           bestDx = d;
@@ -900,7 +963,6 @@ function endDrag() {
   drawOverlay();
 }
 
-// Touch
 overlayCanvas.addEventListener('touchstart', (e) => {
   if (e.touches.length !== 1) return;
   const t = e.touches[0];
@@ -920,17 +982,165 @@ overlayCanvas.addEventListener('touchmove', (e) => {
 overlayCanvas.addEventListener('touchend', endDrag);
 overlayCanvas.addEventListener('touchcancel', endDrag);
 
-// Mouse
-overlayCanvas.addEventListener('mousedown', (e) => {
-  startDrag(e.clientX, e.clientY);
-});
+overlayCanvas.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY));
 window.addEventListener('mousemove', (e) => {
   if (!dragState) return;
   moveDrag(e.clientX, e.clientY, e);
 });
 window.addEventListener('mouseup', endDrag);
 
-// --- 8. Вспомогательные функции ---
+// --- 8. Центрированный экспорт ---
+function computeBBox() {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+  photos.forEach(p => {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x + p.w > maxX) maxX = p.x + p.w;
+    if (p.y + p.h > maxY) maxY = p.y + p.h;
+  });
+
+  if (!isFinite(minX)) return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  return { minX, minY, maxX, maxY };
+}
+
+function renderFinalCenteredCanvas() {
+  if (currentTemplate === 'custom' && customFrameImg) {
+    const maxSide = 1600;
+    const sc = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
+    const fw = Math.round(customFrameImg.width * sc);
+    const fh = Math.round(customFrameImg.height * sc);
+
+    finalCanvas.width = fw;
+    finalCanvas.height = fh;
+    finalCtx.setTransform(1, 0, 0, 1, 0, 0);
+    drawCustomScene(finalCtx, fw, fh);
+    return finalCanvas;
+  }
+
+  const bbox = computeBBox();
+  const pad = getTemplatePad(currentTemplate);
+
+  const bboxW = Math.max(1, bbox.maxX - bbox.minX);
+  const bboxH = Math.max(1, bbox.maxY - bbox.minY);
+
+  const rawW = bboxW + pad * 2;
+  const rawH = bboxH + pad * 2;
+
+  const maxDim = 1800;
+  const outScale = Math.min(1, maxDim / Math.max(rawW, rawH));
+
+  const cw = Math.max(1, Math.round(rawW * outScale));
+  const ch = Math.max(1, Math.round(rawH * outScale));
+
+  finalCanvas.width = cw;
+  finalCanvas.height = ch;
+  finalCtx.setTransform(1, 0, 0, 1, 0, 0);
+  finalCtx.clearRect(0, 0, cw, ch);
+
+  drawTemplateBackground(finalCtx, cw, ch);
+
+  const tx = (-bbox.minX + pad) * outScale;
+  const ty = (-bbox.minY + pad) * outScale;
+
+  drawAdaptiveBacking(finalCtx, cw, ch, outScale, tx, ty, pad);
+
+  finalCtx.save();
+  finalCtx.setTransform(outScale, 0, 0, outScale, tx, ty);
+  photos.forEach(p => drawPhotoItem(finalCtx, p));
+  finalCtx.restore();
+
+  if (currentTemplate === 'film') {
+    drawFilmPerforation(finalCtx, cw, ch);
+  }
+
+  return finalCanvas;
+}
+
+// --- 9. Сохранение ---
+downloadBtn.addEventListener('click', () => {
+  renderFinalCenteredCanvas();
+  const dataUrl = finalCanvas.toDataURL('image/jpeg', 0.92);
+  showSaveModal(dataUrl);
+});
+
+function showSaveModal(dataUrl) {
+  const old = document.getElementById('saveModalOverlay');
+  if (old) old.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'saveModalOverlay';
+  overlay.className = 'save-overlay';
+
+  overlay.innerHTML = `
+    <div class="save-sheet">
+      <div class="save-title">Фото готово</div>
+      <div class="save-desc">Итоговое фото отцентрировано. Нажми «Сохранить в галерею» — оно придёт в чат бота.</div>
+      <img class="save-preview" src="${dataUrl}">
+      <div class="save-status" id="modalStatus"></div>
+      <button class="save-btn-primary" id="saveGalleryBtn" type="button">Сохранить в галерею</button>
+      <button class="save-btn-secondary" id="closeModalBtn" type="button">Закрыть</button>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const modalStatus = document.getElementById('modalStatus');
+  const saveGalleryBtn = document.getElementById('saveGalleryBtn');
+  const closeModalBtn = document.getElementById('closeModalBtn');
+
+  saveGalleryBtn.addEventListener('click', async () => {
+    saveGalleryBtn.disabled = true;
+    saveGalleryBtn.textContent = "Отправляю...";
+
+    const chatId = tg.initDataUnsafe?.user?.id;
+
+    if (!SCRIPT_URL.includes("ВСТАВЬ") && chatId) {
+      try {
+        const res = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ chatId: chatId, image: dataUrl })
+        });
+        const json = await res.json();
+
+        if (json.status === "ok") {
+          modalStatus.textContent = "Отправлено в чат бота. Закрываю...";
+          saveGalleryBtn.textContent = "Отправлено ✓";
+          setTimeout(() => tg.close(), 900);
+          return;
+        } else {
+          modalStatus.textContent = "Ошибка: " + (json.message || "неизвестно");
+        }
+      } catch (err) {
+        modalStatus.textContent = "Сервер не ответил. Пробую другой способ...";
+      }
+    }
+
+    try {
+      const blob = dataUrlToBlob(dataUrl);
+      const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Моё фото' });
+        modalStatus.textContent = "Открыто меню «Поделиться».";
+        saveGalleryBtn.disabled = false;
+        saveGalleryBtn.textContent = "Сохранить в галерею";
+        return;
+      }
+    } catch (e) {}
+
+    modalStatus.textContent = "Удерживай фото выше → «Сохранить изображение».";
+    saveGalleryBtn.disabled = false;
+    saveGalleryBtn.textContent = "Сохранить в галерею";
+  });
+
+  closeModalBtn.addEventListener('click', () => {
+    overlay.remove();
+  });
+}
+
+// --- 10. Утилиты ---
 function detectTransparentHole(img) {
   const c = document.createElement('canvas');
   c.width = img.width;
@@ -1000,88 +1210,6 @@ function roundRectPath(c, x, y, w, h, r) {
   c.arcTo(x, y + h, x, y, r);
   c.arcTo(x, y, x + w, y, r);
   c.closePath();
-}
-
-// --- 9. Сохранение ---
-downloadBtn.addEventListener('click', () => {
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-  showSaveModal(dataUrl);
-});
-
-function showSaveModal(dataUrl) {
-  const old = document.getElementById('saveModalOverlay');
-  if (old) old.remove();
-
-  const overlay = document.createElement('div');
-  overlay.id = 'saveModalOverlay';
-  overlay.className = 'save-overlay';
-
-  overlay.innerHTML = `
-    <div class="save-sheet">
-      <div class="save-title">Фото готово</div>
-      <div class="save-desc">Нажми «Сохранить в галерею» — фото придёт в чат бота, откуда его можно сохранить в галерею телефона.</div>
-      <img class="save-preview" src="${dataUrl}">
-      <div class="save-status" id="modalStatus"></div>
-      <button class="save-btn-primary" id="saveGalleryBtn">Сохранить в галерею</button>
-      <button class="save-btn-secondary" id="closeModalBtn">Закрыть</button>
-    </div>
-  `;
-
-  document.body.appendChild(overlay);
-
-  const modalStatus = document.getElementById('modalStatus');
-  const saveGalleryBtn = document.getElementById('saveGalleryBtn');
-  const closeModalBtn = document.getElementById('closeModalBtn');
-
-  saveGalleryBtn.addEventListener('click', async () => {
-    saveGalleryBtn.disabled = true;
-    saveGalleryBtn.textContent = "Отправляю...";
-
-    const chatId = tg.initDataUnsafe?.user?.id;
-
-    if (!SCRIPT_URL.includes("ВСТАВЬ") && chatId) {
-      try {
-        const res = await fetch(SCRIPT_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ chatId: chatId, image: dataUrl })
-        });
-        const json = await res.json();
-
-        if (json.status === "ok") {
-          modalStatus.textContent = "Отправлено в чат бота. Закрываю...";
-          saveGalleryBtn.textContent = "Отправлено ✓";
-          setTimeout(() => tg.close(), 900);
-          return;
-        } else {
-          modalStatus.textContent = "Ошибка: " + (json.message || "неизвестно");
-        }
-      } catch (err) {
-        modalStatus.textContent = "Сервер не ответил. Пробую другой способ...";
-      }
-    }
-
-    try {
-      const blob = dataUrlToBlob(dataUrl);
-      const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Моё фото' });
-        modalStatus.textContent = "Открыто меню «Поделиться».";
-        saveGalleryBtn.disabled = false;
-        saveGalleryBtn.textContent = "Сохранить в галерею";
-        return;
-      }
-    } catch (e) {}
-
-    modalStatus.textContent = "Удерживай фото выше → «Сохранить изображение».";
-    saveGalleryBtn.disabled = false;
-    saveGalleryBtn.textContent = "Сохранить в галерею";
-  });
-
-  closeModalBtn.addEventListener('click', () => {
-    overlay.remove();
-  });
 }
 
 function dataUrlToBlob(dataUrl) {
