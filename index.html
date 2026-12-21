@@ -15,7 +15,7 @@
         <div class="brand">PHOTO STUDIO</div>
         <div class="subtitle">Рамки и коллажи</div>
       </div>
-      <button id="themeToggle" class="theme-toggle" aria-label="Сменить тему">
+      <button id="themeToggle" class="theme-toggle" aria-label="Сменить тему" type="button">
         <span id="themeIcon" class="theme-icon">☾</span>
       </button>
     </header>
@@ -46,11 +46,11 @@
 
         <div class="section-label" style="margin-top:18px;">03 · Шаблон</div>
         <div class="templates" id="templateList">
-          <button class="tpl-btn active" data-tpl="polaroid">Polaroid</button>
-          <button class="tpl-btn" data-tpl="gold">Gold</button>
-          <button class="tpl-btn" data-tpl="film">Film</button>
-          <button class="tpl-btn" data-tpl="blur">Blur</button>
-          <button class="tpl-btn" data-tpl="custom">Своя PNG</button>
+          <button class="tpl-btn active" data-tpl="polaroid" type="button">Polaroid</button>
+          <button class="tpl-btn" data-tpl="gold" type="button">Gold</button>
+          <button class="tpl-btn" data-tpl="film" type="button">Film</button>
+          <button class="tpl-btn" data-tpl="blur" type="button">Blur</button>
+          <button class="tpl-btn" data-tpl="custom" type="button">Своя PNG</button>
         </div>
 
         <div id="customFrameBox" class="custom-frame hidden">
@@ -77,11 +77,20 @@
             <button id="resetPhotoBtn" class="mini-btn" type="button">↺ Сброс</button>
           </div>
 
+          <div class="slider-label">Размер</div>
           <div class="size-row">
             <button id="sizeMinusBtn" class="step-btn" type="button" aria-label="Уменьшить">−</button>
             <input type="range" id="sizeSlider" min="30" max="250" step="5" value="100">
             <button id="sizePlusBtn" class="step-btn" type="button" aria-label="Увеличить">+</button>
             <span id="sizeValue" class="size-value">100%</span>
+          </div>
+
+          <div class="slider-label">Прозрачность фото</div>
+          <div class="size-row">
+            <button id="opacityMinusBtn" class="step-btn" type="button" aria-label="Меньше прозрачности">−</button>
+            <input type="range" id="opacitySlider" min="10" max="100" step="5" value="100">
+            <button id="opacityPlusBtn" class="step-btn" type="button" aria-label="Больше прозрачности">+</button>
+            <span id="opacityValue" class="size-value">100%</span>
           </div>
 
           <div class="tool-grid">
@@ -92,7 +101,7 @@
           </div>
 
           <div id="editorHint" class="hint">
-            Перетаскивай фото свободно по полю. Рядом с другими они примагничиваются, а рамка сама подстроится под расположение.
+            Перетаскивай фото свободно по полю. Рядом с другими они примагничиваются, а итоговая рамка сама подстроится и отцентрируется.
           </div>
         </div>
 
