@@ -21,11 +21,11 @@
     </header>
 
     <section class="card upload-card">
-      <div class="section-label">01 · Фотографии (до 15)</div>
+      <div class="section-label">01 · Фотографии (до 10)</div>
       <label class="upload-box">
         <input type="file" id="fileInput" accept="image/*" multiple>
         <span class="upload-plus">+</span>
-        <span class="upload-text">Выбрать 1–15 фото</span>
+        <span class="upload-text">Выбрать 1–10 фото</span>
       </label>
       <div id="previewThumbs" class="thumbs"></div>
     </section>
@@ -44,7 +44,7 @@
           </label>
         </div>
 
-        <div class="section-label" style="margin-top:18px;">03 · Шаблон</div>
+        <div class="section-label" style="margin-top:18px;">03 · Шаблон рамки</div>
         <div class="templates" id="templateList">
           <button class="tpl-btn active" data-tpl="polaroid" type="button">Polaroid</button>
           <button class="tpl-btn" data-tpl="gold" type="button">Gold</button>
@@ -93,6 +93,14 @@
             <span id="opacityValue" class="size-value">100%</span>
           </div>
 
+          <div class="slider-label">Поворот (0–360°)</div>
+          <div class="size-row">
+            <button id="rotMinusBtn" class="step-btn" type="button" aria-label="Повернуть влево">−</button>
+            <input type="range" id="rotationSlider" min="0" max="360" step="5" value="0">
+            <button id="rotPlusBtn" class="step-btn" type="button" aria-label="Повернуть вправо">+</button>
+            <span id="rotationValue" class="size-value">0°</span>
+          </div>
+
           <div class="tool-grid">
             <button id="swapModeBtn" class="tool-btn" type="button">⇄ Поменять местами</button>
             <button id="autoLayoutBtn" class="tool-btn" type="button">Авто-сетка</button>
@@ -101,11 +109,36 @@
           </div>
 
           <div id="editorHint" class="hint">
-            Перетаскивай фото свободно по полю. Рядом с другими они примагничиваются, а итоговая рамка сама подстроится и отцентрируется.
+            Перетаскивай фото по полю. Рядом с другими они примагничиваются, а итоговая рамка сама подстроится и отцентрируется.
           </div>
         </div>
 
         <div id="statusMsg" class="status-text"></div>
+      </section>
+
+      <section class="card bg-card">
+        <div class="section-label">05 · Фон итогового фото</div>
+        <div class="bg-grid" id="bgList">
+          <button class="bg-btn active" data-bg="default" type="button">По шаблону</button>
+          <button class="bg-btn" data-bg="white" type="button">Белый</button>
+          <button class="bg-btn" data-bg="black" type="button">Тёмный</button>
+          <button class="bg-btn" data-bg="cream" type="button">Кремовый</button>
+          <button class="bg-btn" data-bg="sunset" type="button">Sunset</button>
+          <button class="bg-btn" data-bg="ocean" type="button">Ocean</button>
+          <button class="bg-btn" data-bg="purple" type="button">Purple</button>
+          <button class="bg-btn" data-bg="mint" type="button">Mint</button>
+          <button class="bg-btn" data-bg="peach" type="button">Peach</button>
+          <button class="bg-btn" data-bg="dots" type="button">Горошек</button>
+          <button class="bg-btn" data-bg="grid" type="button">Сетка</button>
+        </div>
+
+        <div class="custom-frame" style="margin-top:12px;">
+          <label class="custom-upload">
+            <input type="file" id="bgInput" accept="image/*">
+            <span>Загрузить свой фон</span>
+          </label>
+          <div id="bgStatus" class="hint">Свой фон не выбран</div>
+        </div>
       </section>
 
       <button id="downloadBtn" class="primary-btn" type="button">Сохранить фото</button>
