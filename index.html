@@ -13,7 +13,7 @@
     <header class="header">
       <div class="header-text">
         <div class="brand">PHOTO STUDIO</div>
-        <div class="subtitle">Рамки и коллажи</div>
+        <div class="subtitle">Рамки, коллажи и эффекты</div>
       </div>
       <button id="themeToggle" class="theme-toggle" aria-label="Сменить тему" type="button">
         <span id="themeIcon" class="theme-icon">☾</span>
@@ -100,6 +100,54 @@
             <button id="rotPlusBtn" class="step-btn" type="button" aria-label="Повернуть вправо">+</button>
             <span id="rotationValue" class="size-value">0°</span>
           </div>
+
+          <div class="slider-label">Эффекты (пресеты)</div>
+          <div class="effects-row" id="effectPresets">
+            <button class="effect-btn active" data-effect="none" type="button">Оригинал</button>
+            <button class="effect-btn" data-effect="vintage" type="button">Винтаж</button>
+            <button class="effect-btn" data-effect="noir" type="button">Нуар</button>
+            <button class="effect-btn" data-effect="warm" type="button">Тёплый</button>
+            <button class="effect-btn" data-effect="cold" type="button">Холодный</button>
+            <button class="effect-btn" data-effect="fade" type="button">Матовый</button>
+            <button class="effect-btn" data-effect="dramatic" type="button">Драма</button>
+            <button class="effect-btn" data-effect="dreamy" type="button">Мечта</button>
+            <button class="effect-btn" data-effect="cyberpunk" type="button">Киберпанк</button>
+            <button class="effect-btn" data-effect="vhs" type="button">VHS</button>
+            <button class="effect-btn" data-effect="glitch" type="button">Глитч</button>
+            <button class="effect-btn" data-effect="popart" type="button">Поп-арт</button>
+            <button class="effect-btn" data-effect="duotone" type="button">Дуотон</button>
+            <button class="effect-btn" data-effect="thermal" type="button">Термо</button>
+            <button class="effect-btn" data-effect="sketch" type="button">Скетч</button>
+            <button class="effect-btn" data-effect="neon" type="button">Неон</button>
+            <button class="effect-btn" data-effect="pixelate" type="button">Пиксель</button>
+            <button class="effect-btn" data-effect="invert" type="button">Негатив</button>
+          </div>
+
+          <div class="slider-label">Цветокоррекция</div>
+          <div class="adjust-grid">
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Яркость</span><span id="effBrightnessVal">100%</span></div>
+              <input type="range" id="effBrightness" min="50" max="150" step="5" value="100">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Контраст</span><span id="effContrastVal">100%</span></div>
+              <input type="range" id="effContrast" min="50" max="150" step="5" value="100">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Насыщенность</span><span id="effSaturationVal">100%</span></div>
+              <input type="range" id="effSaturation" min="0" max="200" step="5" value="100">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Оттенок</span><span id="effHueVal">0°</span></div>
+              <input type="range" id="effHue" min="0" max="360" step="5" value="0">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Размытие</span><span id="effBlurVal">0px</span></div>
+              <input type="range" id="effBlur" min="0" max="10" step="1" value="0">
+            </div>
+          </div>
+
+          <button id="applyEffectsAllBtn" class="tool-btn" style="width:100%; margin-top:6px;" type="button">✨ Применить эффекты ко всем фото</button>
 
           <div class="tool-grid">
             <button id="cropModeBtn" class="tool-btn" type="button">✂️ Обрезать фото</button>
