@@ -414,6 +414,66 @@ html, body {
   color: var(--muted);
 }
 
+/* Эффекты */
+.effects-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  scrollbar-width: none;
+}
+
+.effects-row::-webkit-scrollbar { display: none; }
+
+.effect-btn {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 0.18s;
+}
+
+.effect-btn.active {
+  background: #7c3aed;
+  color: #ffffff;
+  border-color: #7c3aed;
+}
+
+.adjust-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.adjust-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 8px;
+}
+
+.adjust-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.adjust-item input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  height: 20px;
+  margin: 0;
+}
+
 .tool-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -443,7 +503,8 @@ html, body {
 .order-btn:active,
 .mini-btn:active,
 .step-btn:active,
-.tool-btn:active {
+.tool-btn:active,
+.effect-btn:active {
   opacity: 0.75;
 }
 
