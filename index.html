@@ -102,6 +102,7 @@
           </div>
 
           <div class="tool-grid">
+            <button id="cropModeBtn" class="tool-btn" type="button">✂️ Обрезать фото</button>
             <button id="swapModeBtn" class="tool-btn" type="button">⇄ Поменять местами</button>
             <button id="autoLayoutBtn" class="tool-btn" type="button">Авто-сетка</button>
             <button id="layerUpBtn" class="tool-btn" type="button">Слой ↑</button>
@@ -142,6 +143,22 @@
       </section>
 
       <button id="downloadBtn" class="primary-btn" type="button">Сохранить фото</button>
+    </div>
+  </div>
+
+  <!-- Окно обрезки выбранного фото -->
+  <div id="cropModal" class="crop-overlay hidden">
+    <div class="crop-sheet">
+      <div class="crop-title">Обрезка фото</div>
+      <div class="crop-desc">Потяни за углы или перетащи рамку, чтобы выбрать область.</div>
+      <div class="crop-stage-wrap">
+        <canvas id="cropCanvas"></canvas>
+      </div>
+      <div class="crop-actions">
+        <button id="cropResetBtn" class="tool-btn" type="button">Сброс рамки</button>
+        <button id="cropApplyBtn" class="primary-btn" style="padding:13px;" type="button">Применить</button>
+        <button id="cropCancelBtn" class="save-btn-secondary" type="button">Отмена</button>
+      </div>
     </div>
   </div>
 
