@@ -87,6 +87,19 @@ const rotationValue = document.getElementById('rotationValue');
 const rotMinusBtn = document.getElementById('rotMinusBtn');
 const rotPlusBtn = document.getElementById('rotPlusBtn');
 
+const effectPresets = document.getElementById('effectPresets');
+const effBrightness = document.getElementById('effBrightness');
+const effBrightnessVal = document.getElementById('effBrightnessVal');
+const effContrast = document.getElementById('effContrast');
+const effContrastVal = document.getElementById('effContrastVal');
+const effSaturation = document.getElementById('effSaturation');
+const effSaturationVal = document.getElementById('effSaturationVal');
+const effHue = document.getElementById('effHue');
+const effHueVal = document.getElementById('effHueVal');
+const effBlur = document.getElementById('effBlur');
+const effBlurVal = document.getElementById('effBlurVal');
+const applyEffectsAllBtn = document.getElementById('applyEffectsAllBtn');
+
 const resetPhotoBtn = document.getElementById('resetPhotoBtn');
 const cropModeBtn = document.getElementById('cropModeBtn');
 const swapModeBtn = document.getElementById('swapModeBtn');
@@ -109,6 +122,7 @@ const STAGE_W = 1000;
 const STAGE_H = 1000;
 const SNAP_GAP = 16;
 const SNAP_THRESHOLD = 28;
+const MAX_EFFECT_DIM = 900;
 
 // --- Состояние ---
 let photos = [];
@@ -135,6 +149,383 @@ const borderMaskCtx = borderMaskCanvas.getContext('2d');
 const finalCanvas = document.createElement('canvas');
 const finalCtx = finalCanvas.getContext('2d');
 
+// --- Эффекты: базовые функции ---
+function createDefaultEffects() {
+  return {
+    preset: 'none',
+    brightness: 100,
+    contrast: 100,
+    saturation: 100,
+    hue: 0,
+    blur: 0,
+    grayscale: 0,
+    sepia: 0,
+    invert: 0
+  };
+}
+
+function hasActiveEffects(e) {
+  if (!e) return false;
+  if (e.preset && e.preset !== 'none') return true;
+  return (
+    e.brightness !== 100 ||
+    e.contrast !== 100 ||
+    e.saturation !== 100 ||
+    e.hue !== 0 ||
+    e.blur !== 0 ||
+    e.grayscale !== 0 ||
+    e.sepia !== 0 ||
+    e.invert !== 0
+  );
+}
+
+function buildCssFilter(e) {
+  if (!e) return 'none';
+  return `brightness(${e.brightness}%) contrast(${e.contrast}%) saturate(${e.saturation}%) hue-rotate(${e.hue}deg) grayscale(${e.grayscale}%) sepia(${e.sepia}%) invert(${e.invert}%) blur(${e.blur}px)`;
+}
+
+function clamp255(v) {
+  return v < 0 ? 0 : (v > 255 ? 255 : v);
+}
+
+function getLuma(r, g, b) {
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function applyVignetteToCtx(x, w, h, strength = 0.55) {
+  const grad = x.createRadialGradient(
+    w / 2, h / 2, Math.min(w, h) * 0.32,
+    w / 2, h / 2, Math.max(w, h) * 0.76
+  );
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, `rgba(0,0,0,${strength})`);
+  x.save();
+  x.fillStyle = grad;
+  x.fillRect(0, 0, w, h);
+  x.restore();
+}
+
+function applyScanlinesToCtx(x, w, h, alpha = 0.18, step = 4) {
+  x.save();
+  x.fillStyle = `rgba(0,0,0,${alpha})`;
+  for (let y = 0; y < h; y += step) {
+    x.fillRect(0, y, w, Math.max(1, Math.floor(step / 2)));
+  }
+  x.restore();
+}
+
+function rebuildPhotoRender(p) {
+  if (!p || !p.img) return;
+  const e = p.effects || createDefaultEffects();
+
+  if (!hasActiveEffects(e)) {
+    p.renderImg = p.img;
+    return;
+  }
+
+  const srcW = p.img.width || p.img.naturalWidth || 800;
+  const srcH = p.img.height || p.img.naturalHeight || 800;
+  const sc = Math.min(1, MAX_EFFECT_DIM / Math.max(srcW, srcH));
+  const w = Math.max(1, Math.round(srcW * sc));
+  const h = Math.max(1, Math.round(srcH * sc));
+
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+
+  // 1. Стандартные CSS-фильтры
+  try {
+    x.filter = buildCssFilter(e);
+    x.drawImage(p.img, 0, 0, w, h);
+    x.filter = 'none';
+  } catch (err) {
+    x.drawImage(p.img, 0, 0, w, h);
+  }
+
+  const preset = e.preset || 'none';
+
+  // 2. Пиксельные и композитные пресеты
+  if (preset !== 'none') {
+    if (preset === 'pixelate') {
+      const block = Math.max(6, Math.floor(Math.min(w, h) / 70));
+      const sw = Math.max(1, Math.floor(w / block));
+      const sh = Math.max(1, Math.floor(h / block));
+      const small = document.createElement('canvas');
+      small.width = sw;
+      small.height = sh;
+      const sctx = small.getContext('2d');
+      sctx.drawImage(c, 0, 0, sw, sh);
+
+      x.clearRect(0, 0, w, h);
+      x.imageSmoothingEnabled = false;
+      x.drawImage(small, 0, 0, sw, sh, 0, 0, w, h);
+      x.imageSmoothingEnabled = true;
+    } else if (preset === 'dreamy') {
+      const blurC = document.createElement('canvas');
+      blurC.width = w;
+      blurC.height = h;
+      const bctx = blurC.getContext('2d');
+      try {
+        bctx.filter = 'blur(14px) brightness(1.08) saturate(1.15)';
+        bctx.drawImage(c, 0, 0, w, h);
+        bctx.filter = 'none';
+      } catch (err) {
+        bctx.drawImage(c, 0, 0, w, h);
+      }
+
+      x.save();
+      x.globalCompositeOperation = 'screen';
+      x.globalAlpha = 0.48;
+      x.drawImage(blurC, 0, 0, w, h);
+      x.restore();
+
+      // Мягкий розово-сиреневый ореол
+      const grad = x.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.7);
+      grad.addColorStop(0, 'rgba(255,210,245,0.18)');
+      grad.addColorStop(1, 'rgba(130,150,255,0.08)');
+      x.save();
+      x.globalCompositeOperation = 'screen';
+      x.fillStyle = grad;
+      x.fillRect(0, 0, w, h);
+      x.restore();
+    } else if (preset === 'sketch' || preset === 'neon') {
+      const imgData = x.getImageData(0, 0, w, h);
+      const data = imgData.data;
+      const gray = new Float32Array(w * h);
+
+      for (let i = 0, k = 0; i < data.length; i += 4, k++) {
+        gray[k] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      }
+
+      const out = new Uint8ClampedArray(data.length);
+      const at = (gx, gy) => {
+        if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
+        return gray[gy * w + gx];
+      };
+
+      for (let y = 0; y < h; y++) {
+        for (let gx = 0; gx < w; gx++) {
+          const tl = at(gx - 1, y - 1);
+          const tc = at(gx, y - 1);
+          const tr = at(gx + 1, y - 1);
+          const ml = at(gx - 1, y);
+          const mr = at(gx + 1, y);
+          const bl = at(gx - 1, y + 1);
+          const bc = at(gx, y + 1);
+          const br = at(gx + 1, y + 1);
+
+          const gxv = -tl - 2 * ml - bl + tr + 2 * mr + br;
+          const gyv = -tl - 2 * tc - tr + bl + 2 * bc + br;
+          const mag = Math.sqrt(gxv * gxv + gyv * gyv);
+
+          const idx = (y * w + gx) * 4;
+
+          if (preset === 'sketch') {
+            const v = clamp255(255 - mag * 1.4);
+            out[idx] = clamp255(v * 0.98);
+            out[idx + 1] = clamp255(v * 0.99);
+            out[idx + 2] = clamp255(v * 0.94);
+            out[idx + 3] = 255;
+          } else {
+            // neon
+            const edge = mag > 42;
+            if (edge) {
+              const t = Math.min(1, mag / 180);
+              out[idx] = clamp255(0 + 255 * t * 0.4);
+              out[idx + 1] = clamp255(235 + 20 * t);
+              out[idx + 2] = clamp255(180 + 75 * t);
+            } else {
+              out[idx] = 8;
+              out[idx + 1] = 10;
+              out[idx + 2] = 24;
+            }
+            out[idx + 3] = 255;
+          }
+        }
+      }
+
+      imgData.data.set(out);
+      x.putImageData(imgData, 0, 0);
+
+      if (preset === 'sketch') {
+        applyVignetteToCtx(x, w, h, 0.18);
+      }
+    } else if (preset === 'pixelate') {
+      // уже обработан выше
+    } else {
+      const imgData = x.getImageData(0, 0, w, h);
+      const data = imgData.data;
+      const orig = new Uint8ClampedArray(data);
+
+      if (preset === 'vhs' || preset === 'glitch') {
+        const shift = preset === 'vhs' ? Math.max(2, Math.round(w * 0.006)) : Math.max(4, Math.round(w * 0.012));
+        for (let y = 0; y < h; y++) {
+          for (let gx = 0; gx < w; gx++) {
+            const i = (y * w + gx) * 4;
+            const rIdx = (y * w + Math.max(0, gx - shift)) * 4;
+            const bIdx = (y * w + Math.min(w - 1, gx + shift)) * 4;
+            data[i] = orig[rIdx];
+            data[i + 1] = orig[i + 1];
+            data[i + 2] = orig[bIdx + 2];
+            data[i + 3] = 255;
+          }
+        }
+      }
+
+      if (preset === 'glitch') {
+        const slices = 10;
+        for (let s = 0; s < slices; s++) {
+          const sy = Math.floor(Math.random() * h);
+          const sh = Math.floor(Math.random() * (h * 0.06)) + 8;
+          const dx = Math.floor((Math.random() - 0.5) * w * 0.08);
+          for (let y = sy; y < Math.min(h, sy + sh); y++) {
+            for (let gx = 0; gx < w; gx++) {
+              const i = (y * w + gx) * 4;
+              const srcX = ((gx + dx) % w + w) % w;
+              const si = (y * w + srcX) * 4;
+              data[i] = data[si];
+              data[i + 1] = data[si + 1];
+              data[i + 2] = data[si + 2];
+              data[i + 3] = 255;
+            }
+          }
+        }
+      }
+
+      // Тепловизор / дуотон / поп-арт / винтаж / нуар / драма / матовый / тёплый / холодный / негатив / киберпанк
+      for (let i = 0; i < data.length; i += 4) {
+        let r = data[i];
+        let g = data[i + 1];
+        let b = data[i + 2];
+
+        if (preset === 'vintage') {
+          const l = getLuma(r, g, b);
+          r = l * 1.08 + 24;
+          g = l * 0.96 + 12;
+          b = l * 0.78 + 4;
+          r = (r - 128) * 1.06 + 128;
+          g = (g - 128) * 1.04 + 128;
+          b = (b - 128) * 1.02 + 128;
+        } else if (preset === 'noir') {
+          const l = getLuma(r, g, b);
+          const c2 = (l - 128) * 1.45 + 128;
+          r = g = b = c2;
+        } else if (preset === 'warm') {
+          r = r * 1.08 + 16;
+          g = g * 1.02 + 6;
+          b = b * 0.9 - 4;
+        } else if (preset === 'cold') {
+          r = r * 0.9 - 4;
+          g = g * 1.01 + 4;
+          b = b * 1.12 + 18;
+        } else if (preset === 'fade') {
+          r = r * 0.84 + 28;
+          g = g * 0.84 + 26;
+          b = b * 0.86 + 24;
+        } else if (preset === 'dramatic') {
+          const l = getLuma(r, g, b);
+          const f = 1.35;
+          r = (r - 128) * f + 128;
+          g = (g - 128) * f + 128;
+          b = (b - 128) * f + 128;
+          // лёгкая десатурация теней
+          const desat = 0.88;
+          r = l * (1 - desat) + r * desat;
+          g = l * (1 - desat) + g * desat;
+          b = l * (1 - desat) + b * desat;
+        } else if (preset === 'popart') {
+          const levels = 4;
+          const step = 255 / (levels - 1);
+          r = Math.round(r / step) * step;
+          g = Math.round(g / step) * step;
+          b = Math.round(b / step) * step;
+          // усиление насыщенности
+          const l = getLuma(r, g, b);
+          r = l + (r - l) * 1.55;
+          g = l + (g - l) * 1.55;
+          b = l + (b - l) * 1.55;
+        } else if (preset === 'duotone') {
+          const l = getLuma(r, g, b) / 255;
+          // тёмный фиолет #1b0b3b -> яркий розовый #ff7eb3
+          const dr = 27, dg = 11, db = 59;
+          const lr = 255, lg = 126, lb = 179;
+          r = dr + (lr - dr) * l;
+          g = dg + (lg - dg) * l;
+          b = db + (lb - db) * l;
+        } else if (preset === 'thermal') {
+          const l = getLuma(r, g, b) / 255;
+          let rr, gg, bb;
+          if (l < 0.2) {
+            const t = l / 0.2;
+            rr = 0 + 74 * t; gg = 0 + 14 * t; bb = 20 + 58 * t;
+          } else if (l < 0.45) {
+            const t = (l - 0.2) / 0.25;
+            rr = 74 + (214 - 74) * t; gg = 14 + (40 - 14) * t; bb = 78 + (40 - 78) * t;
+          } else if (l < 0.7) {
+            const t = (l - 0.45) / 0.25;
+            rr = 214 + (247 - 214) * t; gg = 40 + (127 - 40) * t; bb = 40 + (0 - 40) * t;
+          } else {
+            const t = (l - 0.7) / 0.3;
+            rr = 247 + (255 - 247) * t; gg = 127 + (255 - 127) * t; bb = 0 + (255 - 0) * t;
+          }
+          r = rr; g = gg; b = bb;
+        } else if (preset === 'invert') {
+          r = 255 - r;
+          g = 255 - g;
+          b = 255 - b;
+          r = (r - 128) * 1.12 + 128;
+          g = (g - 128) * 1.12 + 128;
+          b = (b - 128) * 1.12 + 128;
+        } else if (preset === 'cyberpunk') {
+          const l = getLuma(r, g, b);
+          const c2 = (l - 128) * 1.5 + 128;
+          const t = clamp255(c2) / 255;
+          // cyan -> magenta
+          r = 0 + 255 * t;
+          g = 245 * (1 - Math.abs(t - 0.5) * 1.2);
+          b = 255 * (1 - t * 0.2);
+        } else if (preset === 'vhs' || preset === 'glitch') {
+          r = (r - 128) * 1.08 + 128;
+          g = (g - 128) * 1.04 + 128;
+          b = (b - 128) * 1.12 + 128;
+          // лёгкий шум
+          const n = (Math.random() - 0.5) * 26;
+          r += n; g += n; b += n;
+        }
+
+        data[i] = clamp255(r);
+        data[i + 1] = clamp255(g);
+        data[i + 2] = clamp255(b);
+        data[i + 3] = 255;
+      }
+
+      x.putImageData(imgData, 0, 0);
+
+      if (preset === 'noir') applyVignetteToCtx(x, w, h, 0.45);
+      if (preset === 'vintage') {
+        applyVignetteToCtx(x, w, h, 0.42);
+        applyScanlinesToCtx(x, w, h, 0.06, 4);
+      }
+      if (preset === 'dramatic') applyVignetteToCtx(x, w, h, 0.5);
+      if (preset === 'fade') applyVignetteToCtx(x, w, h, 0.2);
+      if (preset === 'vhs') applyScanlinesToCtx(x, w, h, 0.22, 4);
+      if (preset === 'cyberpunk') applyScanlinesToCtx(x, w, h, 0.14, 4);
+      if (preset === 'glitch') applyScanlinesToCtx(x, w, h, 0.12, 5);
+      if (preset === 'popart') {
+        // рамка поп-арт / комикс
+        x.save();
+        x.strokeStyle = '#111';
+        x.lineWidth = Math.max(6, w * 0.012);
+        x.strokeRect(x.lineWidth / 2, x.lineWidth / 2, w - x.lineWidth, h - x.lineWidth);
+        x.restore();
+      }
+    }
+  }
+
+  p.renderImg = c;
+}
+
 // --- 1. Загрузка фото (до 10) ---
 fileInput.addEventListener('change', async (e) => {
   const files = Array.from(e.target.files || []).slice(0, MAX_PHOTOS);
@@ -148,9 +539,10 @@ fileInput.addEventListener('change', async (e) => {
       const dataUrl = await fileToDataUrl(file);
       const img = await loadImageFromSrc(dataUrl);
       const aspect = img.width / img.height;
-      loaded.push({
+      const p = {
         dataUrl,
         img,
+        renderImg: img,
         aspect,
         scale: 1.0,
         opacity: 1.0,
@@ -159,8 +551,10 @@ fileInput.addEventListener('change', async (e) => {
         x: 0,
         y: 0,
         w: 0,
-        h: 0
-      });
+        h: 0,
+        effects: createDefaultEffects()
+      };
+      loaded.push(p);
     } catch (err) {
       console.warn("Ошибка загрузки", err);
     }
@@ -237,7 +631,6 @@ function autoArrangePhotos() {
     row.items.forEach((it) => {
       const p = it.p;
       p.scale = 1.0;
-      p.opacity = 1.0;
       p.rotation = 0;
       p.baseW = it.w;
       p.w = it.w;
@@ -262,6 +655,9 @@ function updateThumbsUI() {
 
     const img = document.createElement('img');
     img.src = p.dataUrl;
+    if (p.effects && hasActiveEffects(p.effects)) {
+      img.style.filter = buildCssFilter(p.effects);
+    }
 
     const del = document.createElement('button');
     del.className = 'thumb-del';
@@ -384,6 +780,7 @@ function updatePhotoEditorUI() {
 
   photoEditor.classList.remove('hidden');
   const p = photos[selectedIndex];
+  if (!p.effects) p.effects = createDefaultEffects();
 
   selectedLabel.textContent = `Фото №${selectedIndex + 1} из ${photos.length}`;
 
@@ -399,10 +796,114 @@ function updatePhotoEditorUI() {
   rotationSlider.value = Math.max(0, Math.min(360, rotDeg));
   rotationValue.textContent = `${rotDeg}°`;
 
+  // Эффекты
+  const e = p.effects;
+  document.querySelectorAll('.effect-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.effect === (e.preset || 'none'));
+  });
+
+  effBrightness.value = e.brightness;
+  effBrightnessVal.textContent = `${e.brightness}%`;
+  effContrast.value = e.contrast;
+  effContrastVal.textContent = `${e.contrast}%`;
+  effSaturation.value = e.saturation;
+  effSaturationVal.textContent = `${e.saturation}%`;
+  effHue.value = e.hue;
+  effHueVal.textContent = `${e.hue}°`;
+  effBlur.value = e.blur;
+  effBlurVal.textContent = `${e.blur}px`;
+
   layerUpBtn.disabled = selectedIndex === photos.length - 1;
   layerDownBtn.disabled = selectedIndex === 0;
 }
 
+function scheduleEffectRebuildAndRender() {
+  if (!photos[selectedIndex]) return;
+  rebuildPhotoRender(photos[selectedIndex]);
+  updateThumbsUI();
+  scheduleRender();
+}
+
+// Клик по пресету эффекта
+effectPresets.addEventListener('click', (e) => {
+  const btn = e.target.closest('.effect-btn');
+  if (!btn) return;
+  const p = photos[selectedIndex];
+  if (!p) return;
+
+  if (!p.effects) p.effects = createDefaultEffects();
+  p.effects.preset = btn.dataset.effect;
+
+  document.querySelectorAll('.effect-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+
+  scheduleEffectRebuildAndRender();
+});
+
+// Ползунки цветокоррекции
+effBrightness.addEventListener('input', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  if (!p.effects) p.effects = createDefaultEffects();
+  p.effects.brightness = Number(effBrightness.value);
+  effBrightnessVal.textContent = `${p.effects.brightness}%`;
+  scheduleEffectRebuildAndRender();
+});
+
+effContrast.addEventListener('input', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  if (!p.effects) p.effects = createDefaultEffects();
+  p.effects.contrast = Number(effContrast.value);
+  effContrastVal.textContent = `${p.effects.contrast}%`;
+  scheduleEffectRebuildAndRender();
+});
+
+effSaturation.addEventListener('input', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  if (!p.effects) p.effects = createDefaultEffects();
+  p.effects.saturation = Number(effSaturation.value);
+  effSaturationVal.textContent = `${p.effects.saturation}%`;
+  scheduleEffectRebuildAndRender();
+});
+
+effHue.addEventListener('input', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  if (!p.effects) p.effects = createDefaultEffects();
+  p.effects.hue = Number(effHue.value);
+  effHueVal.textContent = `${p.effects.hue}°`;
+  scheduleEffectRebuildAndRender();
+});
+
+effBlur.addEventListener('input', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  if (!p.effects) p.effects = createDefaultEffects();
+  p.effects.blur = Number(effBlur.value);
+  effBlurVal.textContent = `${p.effects.blur}px`;
+  scheduleEffectRebuildAndRender();
+});
+
+applyEffectsAllBtn.addEventListener('click', () => {
+  const src = photos[selectedIndex];
+  if (!src) return;
+  if (!src.effects) src.effects = createDefaultEffects();
+
+  statusMsg.textContent = "Применяю эффекты ко всем фото...";
+
+  photos.forEach(p => {
+    p.effects = { ...src.effects };
+    rebuildPhotoRender(p);
+  });
+
+  updateThumbsUI();
+  renderAll();
+  statusMsg.textContent = "Эффекты применены ко всем фото";
+});
+
+// Остальные ползунки/кнопки
 function applyPhotoScale(idx, newScale) {
   const p = photos[idx];
   if (!p) return;
@@ -478,7 +979,6 @@ opacityPlusBtn.addEventListener('click', () => {
   opacitySlider.value = Math.round(next * 100);
 });
 
-// --- Поворот 0–360 ---
 function applyPhotoRotation(idx, deg) {
   const p = photos[idx];
   if (!p) return;
@@ -520,11 +1020,15 @@ resetPhotoBtn.addEventListener('click', () => {
   p.scale = 1.0;
   p.opacity = 1.0;
   p.rotation = 0;
+  p.effects = createDefaultEffects();
+  rebuildPhotoRender(p);
+
   p.w = p.baseW;
   p.h = p.w / p.aspect;
   p.x = cx - p.w / 2;
   p.y = cy - p.h / 2;
 
+  updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
 });
@@ -676,22 +1180,18 @@ function drawCropScene() {
   cropCtx.fillStyle = '#111116';
   cropCtx.fillRect(0, 0, W, H);
 
-  // Рисуем изображение с учётом поворота
   cropCtx.save();
   cropCtx.translate(ox + dispW / 2, oy + dispH / 2);
   cropCtx.rotate(rad);
   cropCtx.drawImage(photoRef.img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
   cropCtx.restore();
 
-  // Затемнение вне рамки
   cropCtx.fillStyle = 'rgba(0, 0, 0, 0.58)';
   cropCtx.beginPath();
   cropCtx.rect(0, 0, W, H);
-  // Вырезаем внутренность рамки (evenodd)
   cropCtx.rect(box.x, box.y, box.w, box.h);
   cropCtx.fill('evenodd');
 
-  // Сетка третей внутри рамки
   cropCtx.save();
   cropCtx.beginPath();
   cropCtx.rect(box.x, box.y, box.w, box.h);
@@ -713,12 +1213,10 @@ function drawCropScene() {
   }
   cropCtx.restore();
 
-  // Рамка
   cropCtx.strokeStyle = '#2ea6ff';
   cropCtx.lineWidth = 4;
   cropCtx.strokeRect(box.x, box.y, box.w, box.h);
 
-  // Уголки (маркеры)
   const hs = 26;
   cropCtx.fillStyle = '#ffffff';
   cropCtx.strokeStyle = '#2ea6ff';
@@ -878,7 +1376,6 @@ cropApplyBtn.addEventListener('click', () => {
 
   const { photoRef, iw, ih, rad, scale, ox, oy, dispW, dispH, box } = cropState;
 
-  // Защита от слишком маленького фрагмента
   if (box.w < 20 || box.h < 20) {
     cropModal.classList.add('hidden');
     cropState = null;
@@ -893,7 +1390,6 @@ cropApplyBtn.addEventListener('click', () => {
   outCanvas.height = outH;
   const outCtx = outCanvas.getContext('2d');
 
-  // Переносим выбранную область с учётом масштаба и поворота
   outCtx.setTransform(
     1 / scale, 0,
     0, 1 / scale,
@@ -904,24 +1400,23 @@ cropApplyBtn.addEventListener('click', () => {
   outCtx.rotate(rad);
   outCtx.drawImage(photoRef.img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
 
-  // Обновляем данные фото (поворот уже запечён в новый холст)
   const cx = photoRef.x + photoRef.w / 2;
   const cy = photoRef.y + photoRef.h / 2;
 
-  const oldW = photoRef.w || photoRef.baseW || 200;
-  const prevBaseW = photoRef.baseW || oldW;
+  const prevBaseW = photoRef.baseW || photoRef.w || 200;
 
   photoRef.img = outCanvas;
   photoRef.dataUrl = outCanvas.toDataURL('image/jpeg', 0.88);
   photoRef.aspect = outW / outH;
   photoRef.rotation = 0;
 
-  // Пересчитываем ширину так, чтобы масштаб визуально не «прыгал»
   photoRef.baseW = prevBaseW * (outW / Math.max(1, iw));
   photoRef.w = photoRef.baseW * (photoRef.scale || 1);
   photoRef.h = photoRef.w / photoRef.aspect;
   photoRef.x = cx - photoRef.w / 2;
   photoRef.y = cy - photoRef.h / 2;
+
+  rebuildPhotoRender(photoRef);
 
   cropModal.classList.add('hidden');
   cropState = null;
@@ -1093,9 +1588,10 @@ function drawTemplateBackground(c, W, H) {
     c.fillStyle = '#d8d8e0';
     c.fillRect(0, 0, W, H);
 
-    if (bg && bg.img) {
-      const iw = bg.img.width;
-      const ih = bg.img.height;
+    if (bg && (bg.renderImg || bg.img)) {
+      const src = bg.renderImg || bg.img;
+      const iw = src.width || src.naturalWidth;
+      const ih = src.height || src.naturalHeight;
       const sc = Math.max(W / iw, H / ih);
       const dw = iw * sc;
       const dh = ih * sc;
@@ -1105,10 +1601,10 @@ function drawTemplateBackground(c, W, H) {
       try {
         c.save();
         c.filter = 'blur(28px) brightness(0.9)';
-        c.drawImage(bg.img, dx, dy, dw, dh);
+        c.drawImage(src, dx, dy, dw, dh);
         c.restore();
       } catch (e) {
-        c.drawImage(bg.img, dx, dy, dw, dh);
+        c.drawImage(src, dx, dy, dw, dh);
       }
     }
   } else {
@@ -1239,6 +1735,7 @@ function drawPhotoItem(c, p) {
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h / 2;
   const rad = ((p.rotation || 0) * Math.PI) / 180;
+  const src = p.renderImg || p.img;
 
   c.save();
   c.globalAlpha = alpha;
@@ -1246,7 +1743,7 @@ function drawPhotoItem(c, p) {
   c.rotate(rad);
   roundRectPath(c, -p.w / 2, -p.h / 2, p.w, p.h, 14);
   c.clip();
-  c.drawImage(p.img, -p.w / 2, -p.h / 2, p.w, p.h);
+  c.drawImage(src, -p.w / 2, -p.h / 2, p.w, p.h);
   c.restore();
 
   c.save();
