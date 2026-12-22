@@ -62,6 +62,12 @@ html, body {
   padding: 6px 4px 18px;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .brand {
   font-size: 20px;
   font-weight: 800;
@@ -91,6 +97,10 @@ html, body {
 
 .theme-toggle:active { transform: scale(0.94); }
 .theme-icon { line-height: 1; }
+
+.undo-toggle {
+  color: #7c3aed;
+}
 
 .card {
   background: var(--surface);
