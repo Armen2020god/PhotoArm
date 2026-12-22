@@ -15,9 +15,14 @@
         <div class="brand">PHOTO STUDIO</div>
         <div class="subtitle">Рамки, коллажи и эффекты</div>
       </div>
-      <button id="themeToggle" class="theme-toggle" aria-label="Сменить тему" type="button">
-        <span id="themeIcon" class="theme-icon">☾</span>
-      </button>
+      <div class="header-actions">
+        <button id="undoBtn" class="theme-toggle undo-toggle hidden" aria-label="Отменить действие" type="button">
+          <span class="theme-icon">↶</span>
+        </button>
+        <button id="themeToggle" class="theme-toggle" aria-label="Сменить тему" type="button">
+          <span id="themeIcon" class="theme-icon">☾</span>
+        </button>
+      </div>
     </header>
 
     <section class="card upload-card">
@@ -155,6 +160,7 @@
             <button id="autoLayoutBtn" class="tool-btn" type="button">Авто-сетка</button>
             <button id="layerUpBtn" class="tool-btn" type="button">Слой ↑</button>
             <button id="layerDownBtn" class="tool-btn" type="button">Слой ↓</button>
+            <button id="undoActionBtn" class="tool-btn" type="button" disabled>↶ Отменить действие</button>
           </div>
 
           <div id="editorHint" class="hint">
