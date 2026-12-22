@@ -88,11 +88,20 @@ const rotMinusBtn = document.getElementById('rotMinusBtn');
 const rotPlusBtn = document.getElementById('rotPlusBtn');
 
 const resetPhotoBtn = document.getElementById('resetPhotoBtn');
+const cropModeBtn = document.getElementById('cropModeBtn');
 const swapModeBtn = document.getElementById('swapModeBtn');
 const autoLayoutBtn = document.getElementById('autoLayoutBtn');
 const layerUpBtn = document.getElementById('layerUpBtn');
 const layerDownBtn = document.getElementById('layerDownBtn');
 const editorHint = document.getElementById('editorHint');
+
+// Элементы окна обрезки
+const cropModal = document.getElementById('cropModal');
+const cropCanvas = document.getElementById('cropCanvas');
+const cropCtx = cropCanvas.getContext('2d');
+const cropResetBtn = document.getElementById('cropResetBtn');
+const cropApplyBtn = document.getElementById('cropApplyBtn');
+const cropCancelBtn = document.getElementById('cropCancelBtn');
 
 // --- Константы ---
 const MAX_PHOTOS = 10;
@@ -114,6 +123,8 @@ let swapFirstIndex = null;
 let dragState = null;
 let activeSnap = null;
 let renderScheduled = false;
+
+let cropState = null;
 
 const maskCanvas = document.createElement('canvas');
 const maskCtx = maskCanvas.getContext('2d');
@@ -605,6 +616,321 @@ function handleSwapClick(idx) {
   updatePhotoEditorUI();
   renderAll();
 }
+
+// --- ОБРЕЗКА ФОТО ---
+cropModeBtn.addEventListener('click', () => {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  openCropModal(p);
+});
+
+function openCropModal(photo) {
+  cropModal.classList.remove('hidden');
+
+  const SIZE = 800;
+  cropCanvas.width = SIZE;
+  cropCanvas.height = SIZE;
+
+  const iw = photo.img.width;
+  const ih = photo.img.height;
+  const rad = ((photo.rotation || 0) * Math.PI) / 180;
+  const absCos = Math.abs(Math.cos(rad));
+  const absSin = Math.abs(Math.sin(rad));
+
+  const rw = iw * absCos + ih * absSin;
+  const rh = iw * absSin + ih * absCos;
+
+  const PAD = 50;
+  const scale = Math.min((SIZE - PAD * 2) / rw, (SIZE - PAD * 2) / rh, 1.5);
+  const dispW = rw * scale;
+  const dispH = rh * scale;
+
+  const ox = (SIZE - dispW) / 2;
+  const oy = (SIZE - dispH) / 2;
+
+  cropState = {
+    photoRef: photo,
+    iw,
+    ih,
+    rad,
+    scale,
+    ox,
+    oy,
+    dispW,
+    dispH,
+    box: { x: ox, y: oy, w: dispW, h: dispH },
+    drag: null
+  };
+
+  drawCropScene();
+}
+
+function drawCropScene() {
+  if (!cropState) return;
+  const { photoRef, iw, ih, rad, scale, ox, oy, dispW, dispH, box } = cropState;
+  const W = cropCanvas.width;
+  const H = cropCanvas.height;
+
+  cropCtx.save();
+  cropCtx.setTransform(1, 0, 0, 1, 0, 0);
+  cropCtx.fillStyle = '#111116';
+  cropCtx.fillRect(0, 0, W, H);
+
+  // Рисуем изображение с учётом поворота
+  cropCtx.save();
+  cropCtx.translate(ox + dispW / 2, oy + dispH / 2);
+  cropCtx.rotate(rad);
+  cropCtx.drawImage(photoRef.img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
+  cropCtx.restore();
+
+  // Затемнение вне рамки
+  cropCtx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+  cropCtx.beginPath();
+  cropCtx.rect(0, 0, W, H);
+  // Вырезаем внутренность рамки (evenodd)
+  cropCtx.rect(box.x, box.y, box.w, box.h);
+  cropCtx.fill('evenodd');
+
+  // Сетка третей внутри рамки
+  cropCtx.save();
+  cropCtx.beginPath();
+  cropCtx.rect(box.x, box.y, box.w, box.h);
+  cropCtx.clip();
+
+  cropCtx.strokeStyle = 'rgba(255,255,255,0.35)';
+  cropCtx.lineWidth = 1.5;
+  for (let i = 1; i <= 2; i++) {
+    const gx = box.x + (box.w * i) / 3;
+    const gy = box.y + (box.h * i) / 3;
+    cropCtx.beginPath();
+    cropCtx.moveTo(gx, box.y);
+    cropCtx.lineTo(gx, box.y + box.h);
+    cropCtx.stroke();
+    cropCtx.beginPath();
+    cropCtx.moveTo(box.x, gy);
+    cropCtx.lineTo(box.x + box.w, gy);
+    cropCtx.stroke();
+  }
+  cropCtx.restore();
+
+  // Рамка
+  cropCtx.strokeStyle = '#2ea6ff';
+  cropCtx.lineWidth = 4;
+  cropCtx.strokeRect(box.x, box.y, box.w, box.h);
+
+  // Уголки (маркеры)
+  const hs = 26;
+  cropCtx.fillStyle = '#ffffff';
+  cropCtx.strokeStyle = '#2ea6ff';
+  cropCtx.lineWidth = 4;
+
+  const corners = [
+    [box.x, box.y],
+    [box.x + box.w, box.y],
+    [box.x, box.y + box.h],
+    [box.x + box.w, box.y + box.h]
+  ];
+
+  corners.forEach(([cx, cy]) => {
+    cropCtx.beginPath();
+    cropCtx.arc(cx, cy, hs, 0, Math.PI * 2);
+    cropCtx.fill();
+    cropCtx.stroke();
+  });
+
+  cropCtx.restore();
+}
+
+function getCropPoint(clientX, clientY) {
+  const rect = cropCanvas.getBoundingClientRect();
+  return {
+    x: (clientX - rect.left) * (cropCanvas.width / rect.width),
+    y: (clientY - rect.top) * (cropCanvas.height / rect.height)
+  };
+}
+
+function startCropDrag(clientX, clientY) {
+  if (!cropState) return;
+  const pt = getCropPoint(clientX, clientY);
+  const b = cropState.box;
+  const handleR = 38;
+
+  const corners = [
+    { name: 'tl', x: b.x, y: b.y },
+    { name: 'tr', x: b.x + b.w, y: b.y },
+    { name: 'bl', x: b.x, y: b.y + b.h },
+    { name: 'br', x: b.x + b.w, y: b.y + b.h }
+  ];
+
+  for (const c of corners) {
+    if (Math.hypot(pt.x - c.x, pt.y - c.y) <= handleR) {
+      cropState.drag = {
+        mode: c.name,
+        startPt: pt,
+        startBox: { ...b }
+      };
+      return;
+    }
+  }
+
+  if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
+    cropState.drag = {
+      mode: 'move',
+      startPt: pt,
+      startBox: { ...b }
+    };
+  }
+}
+
+function moveCropDrag(clientX, clientY, event) {
+  if (!cropState || !cropState.drag) return;
+  if (event && event.cancelable) event.preventDefault();
+
+  const pt = getCropPoint(clientX, clientY);
+  const d = cropState.drag;
+  const sb = d.startBox;
+  const dx = pt.x - d.startPt.x;
+  const dy = pt.y - d.startPt.y;
+
+  const minX = cropState.ox;
+  const minY = cropState.oy;
+  const maxX = cropState.ox + cropState.dispW;
+  const maxY = cropState.oy + cropState.dispH;
+
+  const MIN_SIZE = 60;
+  let b = { ...sb };
+
+  if (d.mode === 'move') {
+    b.x = Math.max(minX, Math.min(maxX - b.w, sb.x + dx));
+    b.y = Math.max(minY, Math.min(maxY - b.h, sb.y + dy));
+  } else {
+    let left = sb.x;
+    let right = sb.x + sb.w;
+    let top = sb.y;
+    let bottom = sb.y + sb.h;
+
+    if (d.mode.includes('l')) {
+      left = Math.max(minX, Math.min(right - MIN_SIZE, sb.x + dx));
+    }
+    if (d.mode.includes('r')) {
+      right = Math.min(maxX, Math.max(left + MIN_SIZE, sb.x + sb.w + dx));
+    }
+    if (d.mode.includes('t')) {
+      top = Math.max(minY, Math.min(bottom - MIN_SIZE, sb.y + dy));
+    }
+    if (d.mode.includes('b')) {
+      bottom = Math.min(maxY, Math.max(top + MIN_SIZE, sb.y + sb.h + dy));
+    }
+
+    b = { x: left, y: top, w: right - left, h: bottom - top };
+  }
+
+  cropState.box = b;
+  drawCropScene();
+}
+
+function endCropDrag() {
+  if (!cropState) return;
+  cropState.drag = null;
+}
+
+cropCanvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) return;
+  const t = e.touches[0];
+  if (e.cancelable) e.preventDefault();
+  startCropDrag(t.clientX, t.clientY);
+}, { passive: false });
+
+cropCanvas.addEventListener('touchmove', (e) => {
+  if (!cropState || !cropState.drag || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  moveCropDrag(t.clientX, t.clientY, e);
+}, { passive: false });
+
+cropCanvas.addEventListener('touchend', endCropDrag);
+cropCanvas.addEventListener('touchcancel', endCropDrag);
+
+cropCanvas.addEventListener('mousedown', (e) => startCropDrag(e.clientX, e.clientY));
+window.addEventListener('mousemove', (e) => {
+  if (!cropState || !cropState.drag) return;
+  moveCropDrag(e.clientX, e.clientY, e);
+});
+window.addEventListener('mouseup', endCropDrag);
+
+cropResetBtn.addEventListener('click', () => {
+  if (!cropState) return;
+  cropState.box = {
+    x: cropState.ox,
+    y: cropState.oy,
+    w: cropState.dispW,
+    h: cropState.dispH
+  };
+  drawCropScene();
+});
+
+cropCancelBtn.addEventListener('click', () => {
+  cropModal.classList.add('hidden');
+  cropState = null;
+});
+
+cropApplyBtn.addEventListener('click', () => {
+  if (!cropState) return;
+
+  const { photoRef, iw, ih, rad, scale, ox, oy, dispW, dispH, box } = cropState;
+
+  // Защита от слишком маленького фрагмента
+  if (box.w < 20 || box.h < 20) {
+    cropModal.classList.add('hidden');
+    cropState = null;
+    return;
+  }
+
+  const outW = Math.max(10, Math.round(box.w / scale));
+  const outH = Math.max(10, Math.round(box.h / scale));
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const outCtx = outCanvas.getContext('2d');
+
+  // Переносим выбранную область с учётом масштаба и поворота
+  outCtx.setTransform(
+    1 / scale, 0,
+    0, 1 / scale,
+    -box.x / scale, -box.y / scale
+  );
+
+  outCtx.translate(ox + dispW / 2, oy + dispH / 2);
+  outCtx.rotate(rad);
+  outCtx.drawImage(photoRef.img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
+
+  // Обновляем данные фото (поворот уже запечён в новый холст)
+  const cx = photoRef.x + photoRef.w / 2;
+  const cy = photoRef.y + photoRef.h / 2;
+
+  const oldW = photoRef.w || photoRef.baseW || 200;
+  const prevBaseW = photoRef.baseW || oldW;
+
+  photoRef.img = outCanvas;
+  photoRef.dataUrl = outCanvas.toDataURL('image/jpeg', 0.88);
+  photoRef.aspect = outW / outH;
+  photoRef.rotation = 0;
+
+  // Пересчитываем ширину так, чтобы масштаб визуально не «прыгал»
+  photoRef.baseW = prevBaseW * (outW / Math.max(1, iw));
+  photoRef.w = photoRef.baseW * (photoRef.scale || 1);
+  photoRef.h = photoRef.w / photoRef.aspect;
+  photoRef.x = cx - photoRef.w / 2;
+  photoRef.y = cy - photoRef.h / 2;
+
+  cropModal.classList.add('hidden');
+  cropState = null;
+
+  updateThumbsUI();
+  updatePhotoEditorUI();
+  renderAll();
+  statusMsg.textContent = "Фото обрезано";
+});
 
 // --- 6. Отрисовка предпросмотра ---
 function scheduleRender() {
