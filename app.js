@@ -110,7 +110,6 @@ const layerUpBtn = document.getElementById('layerUpBtn');
 const layerDownBtn = document.getElementById('layerDownBtn');
 const editorHint = document.getElementById('editorHint');
 
-// Элементы окна обрезки
 const cropModal = document.getElementById('cropModal');
 const cropCanvas = document.getElementById('cropCanvas');
 const cropCtx = cropCanvas.getContext('2d');
@@ -520,7 +519,7 @@ function rebuildPhotoRender(p) {
   p.renderImg = c;
 }
 
-// --- Undo функции ---
+// --- Undo ---
 function cloneEffects(e) {
   return e ? { ...e } : createDefaultEffects();
 }
