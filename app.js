@@ -2062,4 +2062,440 @@ function getCanvasPoint(clientX, clientY) {
   const rect = overlayCanvas.getBoundingClientRect();
   return {
     x: (clientX - rect.left) * (overlayCanvas.width / rect.width),
-    y: (clientY - rect.top) * (over
+    y: (clientY - rect.top) * (overlayCanvas.height / rect.height)
+  };
+}
+
+function hitTestPhoto(pt) {
+  for (let i = photos.length - 1; i >= 0; i--) {
+    const p = photos[i];
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    const rad = ((p.rotation || 0) * Math.PI) / 180;
+
+    const dx = pt.x - cx;
+    const dy = pt.y - cy;
+
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    const lx = dx * cos + dy * sin;
+    const ly = -dx * sin + dy * cos;
+
+    if (Math.abs(lx) <= p.w / 2 && Math.abs(ly) <= p.h / 2) {
+      return i;
+    }
+  }
+  return null;
+}
+
+function startDrag(clientX, clientY) {
+  const pt = getCanvasPoint(clientX, clientY);
+  const idx = hitTestPhoto(pt);
+  if (idx === null) return;
+
+  if (swapMode) {
+    handleSwapClick(idx);
+    return;
+  }
+
+  selectedIndex = idx;
+  updateThumbsUI();
+  updatePhotoEditorUI();
+
+  dragState = {
+    index: idx,
+    offsetX: pt.x - photos[idx].x,
+    offsetY: pt.y - photos[idx].y,
+    undoPushed: false
+  };
+
+  activeSnap = null;
+  drawOverlay();
+}
+
+function moveDrag(clientX, clientY, event) {
+  if (!dragState) return;
+  if (event && event.cancelable) event.preventDefault();
+
+  if (!dragState.undoPushed) {
+    pushUndoSnapshot();
+    dragState.undoPushed = true;
+  }
+
+  const pt = getCanvasPoint(clientX, clientY);
+  const p = photos[dragState.index];
+
+  let nx = pt.x - dragState.offsetX;
+  let ny = pt.y - dragState.offsetY;
+
+  nx = Math.max(-p.w * 0.25, Math.min(STAGE_W - p.w * 0.75, nx));
+  ny = Math.max(-p.h * 0.25, Math.min(STAGE_H - p.h * 0.75, ny));
+
+  p.x = nx;
+  p.y = ny;
+
+  const pBox = getRotatedAABB(p);
+
+  let bestDx = Infinity;
+  let bestDy = Infinity;
+  let snapDeltaX = null;
+  let snapDeltaY = null;
+  let snapLineX = null;
+  let snapLineY = null;
+
+  photos.forEach((other, idx) => {
+    if (idx === dragState.index) return;
+
+    const oBox = getRotatedAABB(other);
+
+    const candX = [
+      oBox.maxX + SNAP_GAP,
+      oBox.minX - SNAP_GAP - pBox.w,
+      oBox.minX,
+      oBox.maxX - pBox.w,
+      (oBox.minX + oBox.maxX) / 2 - pBox.w / 2
+    ];
+
+    const candY = [
+      oBox.maxY + SNAP_GAP,
+      oBox.minY - SNAP_GAP - pBox.h,
+      oBox.minY,
+      oBox.maxY - pBox.h,
+      (oBox.minY + oBox.maxY) / 2 - pBox.h / 2
+    ];
+
+    candX.forEach(cxTarget => {
+      const d = Math.abs(pBox.minX - cxTarget);
+      if (d < SNAP_THRESHOLD && d < bestDx) {
+        const yOverlap = (pBox.minY < oBox.maxY + 120) && (pBox.maxY > oBox.minY - 120);
+        if (yOverlap) {
+          bestDx = d;
+          snapDeltaX = cxTarget - pBox.minX;
+          if (Math.abs(cxTarget - (oBox.maxX + SNAP_GAP)) < 0.5) {
+            snapLineX = oBox.maxX + SNAP_GAP / 2;
+          } else if (Math.abs(cxTarget - (oBox.minX - SNAP_GAP - pBox.w)) < 0.5) {
+            snapLineX = oBox.minX - SNAP_GAP / 2;
+          } else {
+            snapLineX = cxTarget + pBox.w / 2;
+          }
+        }
+      }
+    });
+
+    candY.forEach(cyTarget => {
+      const d = Math.abs(pBox.minY - cyTarget);
+      if (d < SNAP_THRESHOLD && d < bestDy) {
+        const xOverlap = (pBox.minX < oBox.maxX + 120) && (pBox.maxX > oBox.minX - 120);
+        if (xOverlap) {
+          bestDy = d;
+          snapDeltaY = cyTarget - pBox.minY;
+          if (Math.abs(cyTarget - (oBox.maxY + SNAP_GAP)) < 0.5) {
+            snapLineY = oBox.maxY + SNAP_GAP / 2;
+          } else if (Math.abs(cyTarget - (oBox.minY - SNAP_GAP - pBox.h)) < 0.5) {
+            snapLineY = oBox.minY - SNAP_GAP / 2;
+          } else {
+            snapLineY = cyTarget + pBox.h / 2;
+          }
+        }
+      }
+    });
+  });
+
+  if (snapDeltaX !== null) p.x += snapDeltaX;
+  if (snapDeltaY !== null) p.y += snapDeltaY;
+
+  activeSnap = (snapLineX !== null || snapLineY !== null)
+    ? { x: snapLineX, y: snapLineY }
+    : null;
+
+  scheduleRender();
+}
+
+function endDrag() {
+  dragState = null;
+  activeSnap = null;
+  drawOverlay();
+}
+
+overlayCanvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) return;
+  const t = e.touches[0];
+  const pt = getCanvasPoint(t.clientX, t.clientY);
+  if (hitTestPhoto(pt) !== null) {
+    if (e.cancelable) e.preventDefault();
+    startDrag(t.clientX, t.clientY);
+  }
+}, { passive: false });
+
+overlayCanvas.addEventListener('touchmove', (e) => {
+  if (!dragState || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  moveDrag(t.clientX, t.clientY, e);
+}, { passive: false });
+
+overlayCanvas.addEventListener('touchend', endDrag);
+overlayCanvas.addEventListener('touchcancel', endDrag);
+
+overlayCanvas.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY));
+window.addEventListener('mousemove', (e) => {
+  if (!dragState) return;
+  moveDrag(e.clientX, e.clientY, e);
+});
+window.addEventListener('mouseup', endDrag);
+
+// --- 8. Центрированный экспорт ---
+function computeBBox() {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+  photos.forEach(p => {
+    const b = getRotatedAABB(p);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  });
+
+  if (!isFinite(minX)) return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  return { minX, minY, maxX, maxY };
+}
+
+function renderFinalCenteredCanvas() {
+  if (currentTemplate === 'custom' && customFrameImg) {
+    const maxSide = 1600;
+    const sc = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
+    const fw = Math.round(customFrameImg.width * sc);
+    const fh = Math.round(customFrameImg.height * sc);
+
+    finalCanvas.width = fw;
+    finalCanvas.height = fh;
+    finalCtx.setTransform(1, 0, 0, 1, 0, 0);
+    drawCustomScene(finalCtx, fw, fh);
+    return finalCanvas;
+  }
+
+  const bbox = computeBBox();
+  const pad = getTemplatePad(currentTemplate);
+
+  const bboxW = Math.max(1, bbox.maxX - bbox.minX);
+  const bboxH = Math.max(1, bbox.maxY - bbox.minY);
+
+  const rawW = bboxW + pad * 2;
+  const rawH = bboxH + pad * 2;
+
+  const maxDim = 1800;
+  const outScale = Math.min(1, maxDim / Math.max(rawW, rawH));
+
+  const cw = Math.max(1, Math.round(rawW * outScale));
+  const ch = Math.max(1, Math.round(rawH * outScale));
+
+  finalCanvas.width = cw;
+  finalCanvas.height = ch;
+  finalCtx.setTransform(1, 0, 0, 1, 0, 0);
+  finalCtx.clearRect(0, 0, cw, ch);
+
+  drawTemplateBackground(finalCtx, cw, ch);
+
+  const tx = (-bbox.minX + pad) * outScale;
+  const ty = (-bbox.minY + pad) * outScale;
+
+  drawAdaptiveBacking(finalCtx, cw, ch, outScale, tx, ty, pad);
+
+  finalCtx.save();
+  finalCtx.setTransform(outScale, 0, 0, outScale, tx, ty);
+  photos.forEach(p => drawPhotoItem(finalCtx, p));
+  finalCtx.restore();
+
+  if (currentTemplate === 'film' && currentBg === 'default') {
+    drawFilmPerforation(finalCtx, cw, ch);
+  }
+
+  return finalCanvas;
+}
+
+// --- 9. Сохранение ---
+downloadBtn.addEventListener('click', () => {
+  renderFinalCenteredCanvas();
+  const dataUrl = finalCanvas.toDataURL('image/jpeg', 0.92);
+  showSaveModal(dataUrl);
+});
+
+function showSaveModal(dataUrl) {
+  const old = document.getElementById('saveModalOverlay');
+  if (old) old.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'saveModalOverlay';
+  overlay.className = 'save-overlay';
+
+  overlay.innerHTML = `
+    <div class="save-sheet">
+      <div class="save-title">Фото готово</div>
+      <div class="save-desc">Итоговое фото отцентрировано. Нажми «Сохранить в галерею» — оно придёт в чат бота.</div>
+      <img class="save-preview" src="${dataUrl}">
+      <div class="save-status" id="modalStatus"></div>
+      <button class="save-btn-primary" id="saveGalleryBtn" type="button">Сохранить в галерею</button>
+      <button class="save-btn-secondary" id="closeModalBtn" type="button">Закрыть</button>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const modalStatus = document.getElementById('modalStatus');
+  const saveGalleryBtn = document.getElementById('saveGalleryBtn');
+  const closeModalBtn = document.getElementById('closeModalBtn');
+
+  saveGalleryBtn.addEventListener('click', async () => {
+    saveGalleryBtn.disabled = true;
+    saveGalleryBtn.textContent = "Отправляю...";
+
+    const chatId = tg.initDataUnsafe?.user?.id;
+
+    if (!SCRIPT_URL.includes("ВСТАВЬ") && chatId) {
+      try {
+        const res = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ chatId: chatId, image: dataUrl })
+        });
+        const json = await res.json();
+
+        if (json.status === "ok") {
+          modalStatus.textContent = "Отправлено в чат бота. Закрываю...";
+          saveGalleryBtn.textContent = "Отправлено ✓";
+          setTimeout(() => tg.close(), 900);
+          return;
+        } else {
+          modalStatus.textContent = "Ошибка: " + (json.message || "неизвестно");
+        }
+      } catch (err) {
+        modalStatus.textContent = "Сервер не ответил. Пробую другой способ...";
+      }
+    }
+
+    try {
+      const blob = dataUrlToBlob(dataUrl);
+      const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Моё фото' });
+        modalStatus.textContent = "Открыто меню «Поделиться».";
+        saveGalleryBtn.disabled = false;
+        saveGalleryBtn.textContent = "Сохранить в галерею";
+        return;
+      }
+    } catch (e) {}
+
+    modalStatus.textContent = "Удерживай фото выше → «Сохранить изображение».";
+    saveGalleryBtn.disabled = false;
+    saveGalleryBtn.textContent = "Сохранить в галерею";
+  });
+
+  closeModalBtn.addEventListener('click', () => {
+    overlay.remove();
+  });
+}
+
+// --- 10. Утилиты ---
+function detectTransparentHole(img) {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0);
+
+  const w = c.width, h = c.height;
+  const data = x.getImageData(0, 0, w, h).data;
+  const alphaAt = (px, py) => data[(py * w + px) * 4 + 3];
+
+  const outside = new Uint8Array(w * h);
+  const queue = [];
+  const push = (px, py) => {
+    const idx = py * w + px;
+    if (!outside[idx] && alphaAt(px, py) < 180) {
+      outside[idx] = 1;
+      queue.push(idx);
+    }
+  };
+
+  for (let px = 0; px < w; px++) { push(px, 0); push(px, h - 1); }
+  for (let py = 0; py < h; py++) { push(0, py); push(w - 1, py); }
+
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head++];
+    const px = idx % w;
+    const py = Math.floor(idx / w);
+    if (px > 0) push(px - 1, py);
+    if (px < w - 1) push(px + 1, py);
+    if (py > 0) push(px, py - 1);
+    if (py < h - 1) push(px, py + 1);
+  }
+
+  let minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const idx = py * w + px;
+      if (!outside[idx] && alphaAt(px, py) < 180) {
+        count++;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+  }
+
+  if (count > (w * h * 0.05)) {
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  }
+  return {
+    x: Math.round(w * 0.08),
+    y: Math.round(h * 0.08),
+    w: Math.round(w * 0.84),
+    h: Math.round(h * 0.84)
+  };
+}
+
+function roundRectPath(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+function dataUrlToBlob(dataUrl) {
+  const parts = dataUrl.split(',');
+  const mime = parts[0].match(/:(.*?);/)[1];
+  const bstr = atob(parts[1]);
+  const n = bstr.length;
+  const u8arr = new Uint8Array(n);
+  for (let i = 0; i < n; i++) u8arr[i] = bstr.charCodeAt(i);
+  return new Blob([u8arr], { type: mime });
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageFromFile(file) {
+  return fileToDataUrl(file).then(loadImageFromSrc);
+}
+
+function loadImageFromSrc(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
