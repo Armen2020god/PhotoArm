@@ -16,6 +16,14 @@ const undoBtn = document.getElementById('undoBtn');
 const undoActionBtn = document.getElementById('undoActionBtn');
 const metaTheme = document.querySelector('meta[name="theme-color"]');
 
+// === FIX #3: безопасный доступ к localStorage ===
+function safeGetTheme() {
+  try { return localStorage.getItem('photoStudioTheme'); } catch (e) { return null; }
+}
+function safeSetTheme(v) {
+  try { localStorage.setItem('photoStudioTheme', v); } catch (e) {}
+}
+
 function applyTheme(theme, save = true) {
   document.documentElement.setAttribute('data-theme', theme);
   themeIcon.textContent = theme === 'dark' ? '☀' : '☾';
@@ -28,11 +36,11 @@ function applyTheme(theme, save = true) {
     tg.setBackgroundColor?.(bg);
   } catch (e) {}
 
-  if (save) localStorage.setItem('photoStudioTheme', theme);
+  if (save) safeSetTheme(theme);
 }
 
 (function initTheme() {
-  const saved = localStorage.getItem('photoStudioTheme');
+  const saved = safeGetTheme();
   const systemDark = tg.colorScheme === 'dark';
   applyTheme(saved || (systemDark ? 'dark' : 'light'), false);
 })();
@@ -44,10 +52,32 @@ themeToggle.addEventListener('click', () => {
 
 if (tg.onEvent) {
   tg.onEvent('themeChanged', () => {
-    if (!localStorage.getItem('photoStudioTheme')) {
+    if (!safeGetTheme()) {
       applyTheme(tg.colorScheme === 'dark' ? 'dark' : 'light', false);
     }
   });
+}
+
+// === FIX #2: loading overlay ===
+let loadingElement = null;
+function showLoading(text) {
+  if (!loadingElement) {
+    loadingElement = document.createElement('div');
+    loadingElement.className = 'loading-overlay';
+    loadingElement.innerHTML =
+      '<div class="loading-card">' +
+        '<div class="loading-spinner"></div>' +
+        '<div class="loading-text"></div>' +
+      '</div>';
+    document.body.appendChild(loadingElement);
+  }
+  loadingElement.querySelector('.loading-text').textContent = text || 'Обработка...';
+}
+function hideLoading() {
+  if (loadingElement) {
+    loadingElement.remove();
+    loadingElement = null;
+  }
 }
 
 // --- Элементы ---
@@ -143,6 +173,7 @@ const SNAP_GAP = 16;
 const SNAP_THRESHOLD = 28;
 const MAX_EFFECT_DIM = 900;
 const MAX_UNDO = 30;
+const HEAVY_PRESETS = new Set(['anime', 'cartoon', 'dreamy']);
 
 // --- Состояние ---
 let photos = [];
@@ -159,9 +190,13 @@ let activeSnap = null;
 let renderScheduled = false;
 let cropState = null;
 
+// === FIX #1: трекаем текущий режим отдельно ===
+let currentModeValue = 'frame';
+
 let undoStack = [];
 let sliderGestureActive = false;
 let sliderGestureTimer = null;
+let effectRebuildTimer = null;
 
 const maskCanvas = document.createElement('canvas');
 const maskCtx = maskCanvas.getContext('2d');
@@ -213,14 +248,8 @@ function buildCssFilter(e) {
   return `brightness(${e.brightness}%) contrast(${e.contrast}%) saturate(${e.saturation}%) hue-rotate(${e.hue}deg) grayscale(${e.grayscale}%) sepia(${e.sepia}%) invert(${e.invert}%) blur(${e.blur}px)`;
 }
 
-function clamp255(v) {
-  return v < 0 ? 0 : (v > 255 ? 255 : v);
-}
-
-function getLuma(r, g, b) {
-  return 0.299 * r + 0.587 * g + 0.114 * b;
-}
-
+function clamp255(v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+function getLuma(r, g, b) { return 0.299 * r + 0.587 * g + 0.114 * b; }
 function smoothstep(edge0, edge1, x) {
   let t = (x - edge0) / (edge1 - edge0);
   t = t < 0 ? 0 : (t > 1 ? 1 : t);
@@ -228,16 +257,10 @@ function smoothstep(edge0, edge1, x) {
 }
 
 function applyVignetteToCtx(x, w, h, strength = 0.55) {
-  const grad = x.createRadialGradient(
-    w / 2, h / 2, Math.min(w, h) * 0.32,
-    w / 2, h / 2, Math.max(w, h) * 0.76
-  );
+  const grad = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.32, w / 2, h / 2, Math.max(w, h) * 0.76);
   grad.addColorStop(0, 'rgba(0,0,0,0)');
   grad.addColorStop(1, `rgba(0,0,0,${strength})`);
-  x.save();
-  x.fillStyle = grad;
-  x.fillRect(0, 0, w, h);
-  x.restore();
+  x.save(); x.fillStyle = grad; x.fillRect(0, 0, w, h); x.restore();
 }
 
 function applyScanlinesToCtx(x, w, h, alpha = 0.18, step = 4) {
@@ -251,15 +274,13 @@ function applyScanlinesToCtx(x, w, h, alpha = 0.18, step = 4) {
 
 function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
   const workC = document.createElement('canvas');
-  workC.width = w;
-  workC.height = h;
+  workC.width = w; workC.height = h;
   const wctx = workC.getContext('2d', { willReadFrequently: true });
 
   const dsW = Math.max(1, Math.round(w / 2));
   const dsH = Math.max(1, Math.round(h / 2));
   const tmpC = document.createElement('canvas');
-  tmpC.width = dsW;
-  tmpC.height = dsH;
+  tmpC.width = dsW; tmpC.height = dsH;
   const tctx = tmpC.getContext('2d');
   tctx.imageSmoothingEnabled = true;
   tctx.imageSmoothingQuality = 'high';
@@ -298,10 +319,7 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
             sw += wgt;
           }
         }
-        out[i] = sr / sw;
-        out[i + 1] = sg / sw;
-        out[i + 2] = sb / sw;
-        out[i + 3] = 255;
+        out[i] = sr / sw; out[i + 1] = sg / sw; out[i + 2] = sb / sw; out[i + 3] = 255;
       }
     }
     return out;
@@ -325,8 +343,7 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
         for (let dx = -1; dx <= 1; dx++) {
           const nx = gx + dx;
           if (nx < 0 || nx >= w) continue;
-          sum += gray[ny * w + nx];
-          cnt++;
+          sum += gray[ny * w + nx]; cnt++;
         }
       }
       grayS[y * w + gx] = sum / cnt;
@@ -343,60 +360,30 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
   for (let y = 0; y < h; y++) {
     for (let gx = 0; gx < w; gx++) {
       const idx = (y * w + gx) * 4;
-      let r = buf[idx];
-      let g = buf[idx + 1];
-      let b = buf[idx + 2];
-
+      let r = buf[idx], g = buf[idx + 1], b = buf[idx + 2];
       const l = 0.299 * r + 0.587 * g + 0.114 * b;
       const t = l / 255;
-
       const lq = Math.round(t * 18) / 18 * 255;
       const l2 = l * 0.42 + lq * 0.58;
-
       r = l2 + (r - l) * 1.38 + 8;
       g = l2 + (g - l) * 1.34 + 5;
       b = l2 + (b - l) * 1.28 + 10;
+      if (t > 0.55) { const k = (t - 0.55) * 1.8; r += 12 * k; g += 5 * k; b -= 3 * k; }
+      else if (t < 0.35) { const k = (0.35 - t) * 1.6; r -= 4 * k; g += 2 * k; b += 14 * k; }
+      r = r * 0.93 + 10; g = g * 0.93 + 9; b = b * 0.94 + 12;
 
-      if (t > 0.55) {
-        const k = (t - 0.55) * 1.8;
-        r += 12 * k;
-        g += 5 * k;
-        b -= 3 * k;
-      } else if (t < 0.35) {
-        const k = (0.35 - t) * 1.6;
-        r -= 4 * k;
-        g += 2 * k;
-        b += 14 * k;
-      }
-
-      r = r * 0.93 + 10;
-      g = g * 0.93 + 9;
-      b = b * 0.94 + 12;
-
-      const tl = at(gx - 1, y - 1);
-      const tc = at(gx, y - 1);
-      const tr = at(gx + 1, y - 1);
-      const ml = at(gx - 1, y);
-      const mr = at(gx + 1, y);
-      const bl = at(gx - 1, y + 1);
-      const bc = at(gx, y + 1);
-      const br = at(gx + 1, y + 1);
-
+      const tl = at(gx - 1, y - 1), tc = at(gx, y - 1), tr = at(gx + 1, y - 1);
+      const ml = at(gx - 1, y), mr = at(gx + 1, y);
+      const bl = at(gx - 1, y + 1), bc = at(gx, y + 1), br = at(gx + 1, y + 1);
       const gxv = -tl - 2 * ml - bl + tr + 2 * mr + br;
       const gyv = -tl - 2 * tc - tr + bl + 2 * bc + br;
       const mag = Math.sqrt(gxv * gxv + gyv * gyv);
-
       const edge = smoothstep(30, 92, mag) * 0.86;
-
       const inkR = 24, inkG = 18, inkB = 36;
       r = r * (1 - edge) + inkR * edge;
       g = g * (1 - edge) + inkG * edge;
       b = b * (1 - edge) + inkB * edge;
-
-      out[idx] = clamp255(r);
-      out[idx + 1] = clamp255(g);
-      out[idx + 2] = clamp255(b);
-      out[idx + 3] = 255;
+      out[idx] = clamp255(r); out[idx + 1] = clamp255(g); out[idx + 2] = clamp255(b); out[idx + 3] = 255;
     }
   }
 
@@ -405,15 +392,13 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
 
   try {
     const bloomC = document.createElement('canvas');
-    bloomC.width = w;
-    bloomC.height = h;
+    bloomC.width = w; bloomC.height = h;
     const bctx = bloomC.getContext('2d');
     bctx.drawImage(srcCanvas, 0, 0, w, h);
     bctx.globalCompositeOperation = 'source-over';
     bctx.filter = 'blur(14px) brightness(1.18) saturate(1.15)';
     bctx.drawImage(srcCanvas, 0, 0, w, h);
     bctx.filter = 'none';
-
     targetCtx.save();
     targetCtx.globalCompositeOperation = 'screen';
     targetCtx.globalAlpha = 0.20;
@@ -438,8 +423,7 @@ function rebuildPhotoRender(p) {
   const h = Math.max(1, Math.round(srcH * sc));
 
   const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
+  c.width = w; c.height = h;
   const x = c.getContext('2d', { willReadFrequently: true });
 
   try {
@@ -460,19 +444,16 @@ function rebuildPhotoRender(p) {
       const sw = Math.max(1, Math.floor(w / block));
       const sh = Math.max(1, Math.floor(h / block));
       const small = document.createElement('canvas');
-      small.width = sw;
-      small.height = sh;
+      small.width = sw; small.height = sh;
       const sctx = small.getContext('2d');
       sctx.drawImage(c, 0, 0, sw, sh);
-
       x.clearRect(0, 0, w, h);
       x.imageSmoothingEnabled = false;
       x.drawImage(small, 0, 0, sw, sh, 0, 0, w, h);
       x.imageSmoothingEnabled = true;
     } else if (preset === 'dreamy') {
       const blurC = document.createElement('canvas');
-      blurC.width = w;
-      blurC.height = h;
+      blurC.width = w; blurC.height = h;
       const bctx = blurC.getContext('2d');
       try {
         bctx.filter = 'blur(14px) brightness(1.08) saturate(1.15)';
@@ -481,13 +462,11 @@ function rebuildPhotoRender(p) {
       } catch (err) {
         bctx.drawImage(c, 0, 0, w, h);
       }
-
       x.save();
       x.globalCompositeOperation = 'screen';
       x.globalAlpha = 0.48;
       x.drawImage(blurC, 0, 0, w, h);
       x.restore();
-
       const grad = x.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.7);
       grad.addColorStop(0, 'rgba(255,210,245,0.18)');
       grad.addColorStop(1, 'rgba(130,150,255,0.08)');
@@ -498,18 +477,14 @@ function rebuildPhotoRender(p) {
       x.restore();
     } else if (preset === 'cartoon') {
       const smoothC = document.createElement('canvas');
-      smoothC.width = w;
-      smoothC.height = h;
+      smoothC.width = w; smoothC.height = h;
       const sctx = smoothC.getContext('2d', { willReadFrequently: true });
-
       const dsW = Math.max(1, Math.round(w / 3));
       const dsH = Math.max(1, Math.round(h / 3));
       const smallC = document.createElement('canvas');
-      smallC.width = dsW;
-      smallC.height = dsH;
+      smallC.width = dsW; smallC.height = dsH;
       const smCtx = smallC.getContext('2d');
       smCtx.drawImage(c, 0, 0, dsW, dsH);
-
       try {
         sctx.filter = 'blur(1px)';
         sctx.imageSmoothingEnabled = true;
@@ -518,103 +493,66 @@ function rebuildPhotoRender(p) {
       } catch (err) {
         sctx.drawImage(smallC, 0, 0, w, h);
       }
-
       const smoothData = sctx.getImageData(0, 0, w, h);
       const sData = smoothData.data;
-
       const gray = new Float32Array(w * h);
       for (let i = 0, k = 0; i < sData.length; i += 4, k++) {
         gray[k] = 0.299 * sData[i] + 0.587 * sData[i + 1] + 0.114 * sData[i + 2];
       }
-
       const levels = 5;
       const step = 255 / (levels - 1);
-
       const at = (gx, gy) => {
         if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
         return gray[gy * w + gx];
       };
-
       const out = new Uint8ClampedArray(sData.length);
-
       for (let y = 0; y < h; y++) {
         for (let gx = 0; gx < w; gx++) {
           const idx = (y * w + gx) * 4;
-
-          const tl = at(gx - 1, y - 1);
-          const tc = at(gx, y - 1);
-          const tr = at(gx + 1, y - 1);
-          const ml = at(gx - 1, y);
-          const mr = at(gx + 1, y);
-          const bl = at(gx - 1, y + 1);
-          const bc = at(gx, y + 1);
-          const br = at(gx + 1, y + 1);
-
+          const tl = at(gx - 1, y - 1), tc = at(gx, y - 1), tr = at(gx + 1, y - 1);
+          const ml = at(gx - 1, y), mr = at(gx + 1, y);
+          const bl = at(gx - 1, y + 1), bc = at(gx, y + 1), br = at(gx + 1, y + 1);
           const gxv = -tl - 2 * ml - bl + tr + 2 * mr + br;
           const gyv = -tl - 2 * tc - tr + bl + 2 * bc + br;
           const mag = Math.sqrt(gxv * gxv + gyv * gyv);
-
           if (mag > 55) {
-            out[idx] = 20;
-            out[idx + 1] = 18;
-            out[idx + 2] = 26;
-            out[idx + 3] = 255;
+            out[idx] = 20; out[idx + 1] = 18; out[idx + 2] = 26; out[idx + 3] = 255;
           } else {
-            let r = sData[idx];
-            let g = sData[idx + 1];
-            let b = sData[idx + 2];
-
+            let r = sData[idx], g = sData[idx + 1], b = sData[idx + 2];
             const l = 0.299 * r + 0.587 * g + 0.114 * b;
             r = clamp255(l + (r - l) * 1.45 + 8);
             g = clamp255(l + (g - l) * 1.45 + 8);
             b = clamp255(l + (b - l) * 1.45 + 8);
-
             r = Math.round(r / step) * step;
             g = Math.round(g / step) * step;
             b = Math.round(b / step) * step;
-
-            out[idx] = clamp255(r);
-            out[idx + 1] = clamp255(g);
-            out[idx + 2] = clamp255(b);
-            out[idx + 3] = 255;
+            out[idx] = clamp255(r); out[idx + 1] = clamp255(g); out[idx + 2] = clamp255(b); out[idx + 3] = 255;
           }
         }
       }
-
       smoothData.data.set(out);
       x.putImageData(smoothData, 0, 0);
     } else if (preset === 'sketch' || preset === 'neon') {
       const imgData = x.getImageData(0, 0, w, h);
       const data = imgData.data;
       const gray = new Float32Array(w * h);
-
       for (let i = 0, k = 0; i < data.length; i += 4, k++) {
         gray[k] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       }
-
       const out = new Uint8ClampedArray(data.length);
       const at = (gx, gy) => {
         if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
         return gray[gy * w + gx];
       };
-
       for (let y = 0; y < h; y++) {
         for (let gx = 0; gx < w; gx++) {
-          const tl = at(gx - 1, y - 1);
-          const tc = at(gx, y - 1);
-          const tr = at(gx + 1, y - 1);
-          const ml = at(gx - 1, y);
-          const mr = at(gx + 1, y);
-          const bl = at(gx - 1, y + 1);
-          const bc = at(gx, y + 1);
-          const br = at(gx + 1, y + 1);
-
+          const tl = at(gx - 1, y - 1), tc = at(gx, y - 1), tr = at(gx + 1, y - 1);
+          const ml = at(gx - 1, y), mr = at(gx + 1, y);
+          const bl = at(gx - 1, y + 1), bc = at(gx, y + 1), br = at(gx + 1, y + 1);
           const gxv = -tl - 2 * ml - bl + tr + 2 * mr + br;
           const gyv = -tl - 2 * tc - tr + bl + 2 * bc + br;
           const mag = Math.sqrt(gxv * gxv + gyv * gyv);
-
           const idx = (y * w + gx) * 4;
-
           if (preset === 'sketch') {
             const v = clamp255(255 - mag * 1.4);
             out[idx] = clamp255(v * 0.98);
@@ -629,26 +567,19 @@ function rebuildPhotoRender(p) {
               out[idx + 1] = clamp255(235 + 20 * t);
               out[idx + 2] = clamp255(180 + 75 * t);
             } else {
-              out[idx] = 8;
-              out[idx + 1] = 10;
-              out[idx + 2] = 24;
+              out[idx] = 8; out[idx + 1] = 10; out[idx + 2] = 24;
             }
             out[idx + 3] = 255;
           }
         }
       }
-
       imgData.data.set(out);
       x.putImageData(imgData, 0, 0);
-
-      if (preset === 'sketch') {
-        applyVignetteToCtx(x, w, h, 0.18);
-      }
+      if (preset === 'sketch') applyVignetteToCtx(x, w, h, 0.18);
     } else {
       const imgData = x.getImageData(0, 0, w, h);
       const data = imgData.data;
       const orig = new Uint8ClampedArray(data);
-
       if (preset === 'vhs' || preset === 'glitch') {
         const shift = preset === 'vhs' ? Math.max(2, Math.round(w * 0.006)) : Math.max(4, Math.round(w * 0.012));
         for (let y = 0; y < h; y++) {
@@ -663,7 +594,6 @@ function rebuildPhotoRender(p) {
           }
         }
       }
-
       if (preset === 'glitch') {
         const slices = 10;
         for (let s = 0; s < slices; s++) {
@@ -683,87 +613,49 @@ function rebuildPhotoRender(p) {
           }
         }
       }
-
       for (let i = 0; i < data.length; i += 4) {
-        let r = data[i];
-        let g = data[i + 1];
-        let b = data[i + 2];
-
+        let r = data[i], g = data[i + 1], b = data[i + 2];
         if (preset === 'vintage') {
           const l = getLuma(r, g, b);
-          r = l * 1.08 + 24;
-          g = l * 0.96 + 12;
-          b = l * 0.78 + 4;
-          r = (r - 128) * 1.06 + 128;
-          g = (g - 128) * 1.04 + 128;
-          b = (b - 128) * 1.02 + 128;
+          r = l * 1.08 + 24; g = l * 0.96 + 12; b = l * 0.78 + 4;
+          r = (r - 128) * 1.06 + 128; g = (g - 128) * 1.04 + 128; b = (b - 128) * 1.02 + 128;
         } else if (preset === 'noir') {
           const l = getLuma(r, g, b);
           const c2 = (l - 128) * 1.45 + 128;
           r = g = b = c2;
         } else if (preset === 'warm') {
-          r = r * 1.08 + 16;
-          g = g * 1.02 + 6;
-          b = b * 0.9 - 4;
+          r = r * 1.08 + 16; g = g * 1.02 + 6; b = b * 0.9 - 4;
         } else if (preset === 'cold') {
-          r = r * 0.9 - 4;
-          g = g * 1.01 + 4;
-          b = b * 1.12 + 18;
+          r = r * 0.9 - 4; g = g * 1.01 + 4; b = b * 1.12 + 18;
         } else if (preset === 'fade') {
-          r = r * 0.84 + 28;
-          g = g * 0.84 + 26;
-          b = b * 0.86 + 24;
+          r = r * 0.84 + 28; g = g * 0.84 + 26; b = b * 0.86 + 24;
         } else if (preset === 'dramatic') {
           const l = getLuma(r, g, b);
           const f = 1.35;
-          r = (r - 128) * f + 128;
-          g = (g - 128) * f + 128;
-          b = (b - 128) * f + 128;
+          r = (r - 128) * f + 128; g = (g - 128) * f + 128; b = (b - 128) * f + 128;
           const desat = 0.88;
-          r = l * (1 - desat) + r * desat;
-          g = l * (1 - desat) + g * desat;
-          b = l * (1 - desat) + b * desat;
+          r = l * (1 - desat) + r * desat; g = l * (1 - desat) + g * desat; b = l * (1 - desat) + b * desat;
         } else if (preset === 'popart') {
           const levels = 4;
           const step = 255 / (levels - 1);
-          r = Math.round(r / step) * step;
-          g = Math.round(g / step) * step;
-          b = Math.round(b / step) * step;
+          r = Math.round(r / step) * step; g = Math.round(g / step) * step; b = Math.round(b / step) * step;
           const l = getLuma(r, g, b);
-          r = l + (r - l) * 1.55;
-          g = l + (g - l) * 1.55;
-          b = l + (b - l) * 1.55;
+          r = l + (r - l) * 1.55; g = l + (g - l) * 1.55; b = l + (b - l) * 1.55;
         } else if (preset === 'duotone') {
           const l = getLuma(r, g, b) / 255;
-          const dr = 27, dg = 11, db = 59;
-          const lr = 255, lg = 126, lb = 179;
-          r = dr + (lr - dr) * l;
-          g = dg + (lg - dg) * l;
-          b = db + (lb - db) * l;
+          const dr = 27, dg = 11, db = 59, lr = 255, lg = 126, lb = 179;
+          r = dr + (lr - dr) * l; g = dg + (lg - dg) * l; b = db + (lb - db) * l;
         } else if (preset === 'thermal') {
           const l = getLuma(r, g, b) / 255;
           let rr, gg, bb;
-          if (l < 0.2) {
-            const t = l / 0.2;
-            rr = 0 + 74 * t; gg = 0 + 14 * t; bb = 20 + 58 * t;
-          } else if (l < 0.45) {
-            const t = (l - 0.2) / 0.25;
-            rr = 74 + (214 - 74) * t; gg = 14 + (40 - 14) * t; bb = 78 + (40 - 78) * t;
-          } else if (l < 0.7) {
-            const t = (l - 0.45) / 0.25;
-            rr = 214 + (247 - 214) * t; gg = 40 + (127 - 40) * t; bb = 40 + (0 - 40) * t;
-          } else {
-            const t = (l - 0.7) / 0.3;
-            rr = 247 + (255 - 247) * t; gg = 127 + (255 - 127) * t; bb = 0 + (255 - 0) * t;
-          }
+          if (l < 0.2) { const t = l / 0.2; rr = 0 + 74 * t; gg = 0 + 14 * t; bb = 20 + 58 * t; }
+          else if (l < 0.45) { const t = (l - 0.2) / 0.25; rr = 74 + (214 - 74) * t; gg = 14 + (40 - 14) * t; bb = 78 + (40 - 78) * t; }
+          else if (l < 0.7) { const t = (l - 0.45) / 0.25; rr = 214 + (247 - 214) * t; gg = 40 + (127 - 40) * t; bb = 40 + (0 - 40) * t; }
+          else { const t = (l - 0.7) / 0.3; rr = 247 + (255 - 247) * t; gg = 127 + (255 - 127) * t; bb = 0 + (255 - 0) * t; }
           r = rr; g = gg; b = bb;
         } else if (preset === 'invert') {
-          r = 255 - r;
-          g = 255 - g;
-          b = 255 - b;
-          r = (r - 128) * 1.12 + 128;
-          g = (g - 128) * 1.12 + 128;
-          b = (b - 128) * 1.12 + 128;
+          r = 255 - r; g = 255 - g; b = 255 - b;
+          r = (r - 128) * 1.12 + 128; g = (g - 128) * 1.12 + 128; b = (b - 128) * 1.12 + 128;
         } else if (preset === 'cyberpunk') {
           const l = getLuma(r, g, b);
           const c2 = (l - 128) * 1.5 + 128;
@@ -772,26 +664,15 @@ function rebuildPhotoRender(p) {
           g = 245 * (1 - Math.abs(t - 0.5) * 1.2);
           b = 255 * (1 - t * 0.2);
         } else if (preset === 'vhs' || preset === 'glitch') {
-          r = (r - 128) * 1.08 + 128;
-          g = (g - 128) * 1.04 + 128;
-          b = (b - 128) * 1.12 + 128;
+          r = (r - 128) * 1.08 + 128; g = (g - 128) * 1.04 + 128; b = (b - 128) * 1.12 + 128;
           const n = (Math.random() - 0.5) * 26;
           r += n; g += n; b += n;
         }
-
-        data[i] = clamp255(r);
-        data[i + 1] = clamp255(g);
-        data[i + 2] = clamp255(b);
-        data[i + 3] = 255;
+        data[i] = clamp255(r); data[i + 1] = clamp255(g); data[i + 2] = clamp255(b); data[i + 3] = 255;
       }
-
       x.putImageData(imgData, 0, 0);
-
       if (preset === 'noir') applyVignetteToCtx(x, w, h, 0.45);
-      if (preset === 'vintage') {
-        applyVignetteToCtx(x, w, h, 0.42);
-        applyScanlinesToCtx(x, w, h, 0.06, 4);
-      }
+      if (preset === 'vintage') { applyVignetteToCtx(x, w, h, 0.42); applyScanlinesToCtx(x, w, h, 0.06, 4); }
       if (preset === 'dramatic') applyVignetteToCtx(x, w, h, 0.5);
       if (preset === 'fade') applyVignetteToCtx(x, w, h, 0.2);
       if (preset === 'vhs') applyScanlinesToCtx(x, w, h, 0.22, 4);
@@ -816,23 +697,17 @@ function cloneEffects(e) {
 }
 
 function clonePhoto(p) {
-  return {
-    ...p,
-    effects: cloneEffects(p.effects)
-  };
+  return { ...p, effects: cloneEffects(p.effects) };
 }
 
-function getCurrentModeValue() {
-  return document.querySelector('input[name="mode"]:checked')?.value || 'frame';
-}
-
+// === FIX #1: используем треканое значение ===
 function captureSnapshot() {
   return {
     photos: photos.map(clonePhoto),
     selectedIndex,
     currentTemplate,
     currentBg,
-    mode: getCurrentModeValue(),
+    mode: currentModeValue,
     customFrameImg,
     customFrameHole,
     customBgImg
@@ -851,9 +726,7 @@ function beginSliderGestureUndo() {
     sliderGestureActive = true;
   }
   clearTimeout(sliderGestureTimer);
-  sliderGestureTimer = setTimeout(() => {
-    sliderGestureActive = false;
-  }, 500);
+  sliderGestureTimer = setTimeout(() => { sliderGestureActive = false; }, 500);
 }
 
 function updateUndoButtonUI() {
@@ -874,6 +747,8 @@ function undoLastAction() {
   customFrameHole = snap.customFrameHole;
   customBgImg = snap.customBgImg;
 
+  // === FIX #1: восстанавливаем треканый режим тоже ===
+  currentModeValue = snap.mode;
   const modeRadio = document.querySelector(`input[name="mode"][value="${snap.mode}"]`);
   if (modeRadio) modeRadio.checked = true;
 
@@ -897,10 +772,8 @@ function undoLastAction() {
   dragState = null;
 
   if (!photos.length) {
-    canvas.width = 0;
-    canvas.height = 0;
-    overlayCanvas.width = 0;
-    overlayCanvas.height = 0;
+    canvas.width = 0; canvas.height = 0;
+    overlayCanvas.width = 0; overlayCanvas.height = 0;
     previewThumbs.innerHTML = '';
     updateScreenMode();
     return;
@@ -941,18 +814,9 @@ async function loadPhotosFromFiles(files, append = false) {
       const img = await loadImageFromSrc(dataUrl);
       const aspect = img.width / img.height;
       loaded.push({
-        dataUrl,
-        img,
-        renderImg: img,
-        aspect,
-        scale: 1.0,
-        opacity: 1.0,
-        rotation: 0,
-        baseW: 200,
-        x: 0,
-        y: 0,
-        w: 0,
-        h: 0,
+        dataUrl, img, renderImg: img, aspect,
+        scale: 1.0, opacity: 1.0, rotation: 0,
+        baseW: 200, x: 0, y: 0, w: 0, h: 0,
         effects: createDefaultEffects()
       });
     } catch (err) {
@@ -967,12 +831,8 @@ async function loadPhotosFromFiles(files, append = false) {
 
   if (photos.length) pushUndoSnapshot();
 
-  if (append) {
-    photos = photos.concat(loaded);
-  } else {
-    photos = loaded;
-    selectedIndex = 0;
-  }
+  if (append) photos = photos.concat(loaded);
+  else { photos = loaded; selectedIndex = 0; }
 
   swapMode = false;
   swapFirstIndex = null;
@@ -1003,7 +863,7 @@ function autoArrangePhotos() {
   const N = photos.length;
   if (!N) return;
 
-  const mode = getCurrentModeValue();
+  const mode = currentModeValue;
   let cols = 1;
   if (mode === 'frame') cols = N <= 3 ? 1 : (N <= 8 ? 2 : 3);
   else cols = N === 1 ? 1 : (N <= 4 ? 2 : 3);
@@ -1083,10 +943,7 @@ function updateThumbsUI() {
     wrap.appendChild(del);
 
     wrap.addEventListener('click', () => {
-      if (swapMode) {
-        handleSwapClick(idx);
-        return;
-      }
+      if (swapMode) { handleSwapClick(idx); return; }
       selectedIndex = idx;
       updateThumbsUI();
       updatePhotoEditorUI();
@@ -1102,10 +959,8 @@ function removePhoto(idx) {
   photos.splice(idx, 1);
 
   if (!photos.length) {
-    canvas.width = 0;
-    canvas.height = 0;
-    overlayCanvas.width = 0;
-    overlayCanvas.height = 0;
+    canvas.width = 0; canvas.height = 0;
+    overlayCanvas.width = 0; overlayCanvas.height = 0;
     statusMsg.textContent = "";
     updateScreenMode();
     return;
@@ -1120,15 +975,22 @@ function removePhoto(idx) {
   renderAll();
 }
 
-// --- Формат / шаблон / фон ---
+// === FIX #1: change-обработчик с треканым режимом ===
 document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', () => {
+    // ВАЖНО: pushUndoSnapshot вызывается ДО обновления currentModeValue,
+    // поэтому в снапшот попадает СТАРЫЙ режим (согласованно со старыми позициями).
     pushUndoSnapshot();
+    currentModeValue = getCurrentModeValue();
     autoArrangePhotos();
     updatePhotoEditorUI();
     renderAll();
   });
 });
+
+function getCurrentModeValue() {
+  return document.querySelector('input[name="mode"]:checked')?.value || 'frame';
+}
 
 templateList.addEventListener('click', (e) => {
   const btn = e.target.closest('.tpl-btn');
@@ -1233,11 +1095,35 @@ function updatePhotoEditorUI() {
   layerDownBtn.disabled = selectedIndex === 0;
 }
 
+// === FIX #2: async + debounce + loading для тяжёлых пресетов ===
 function scheduleEffectRebuildAndRender() {
-  if (!photos[selectedIndex]) return;
-  rebuildPhotoRender(photos[selectedIndex]);
-  updateThumbsUI();
-  scheduleRender();
+  const p = photos[selectedIndex];
+  if (!p) return;
+
+  const preset = p.effects?.preset || 'none';
+  const isHeavy = HEAVY_PRESETS.has(preset);
+
+  if (isHeavy) {
+    showLoading('Обработка...');
+    clearTimeout(effectRebuildTimer);
+    effectRebuildTimer = setTimeout(() => {
+      if (!photos.includes(p)) {
+        hideLoading();
+        return;
+      }
+      try {
+        rebuildPhotoRender(p);
+        updateThumbsUI();
+        scheduleRender();
+      } finally {
+        hideLoading();
+      }
+    }, 100);
+  } else {
+    rebuildPhotoRender(p);
+    updateThumbsUI();
+    scheduleRender();
+  }
 }
 
 effectPresets.addEventListener('click', (e) => {
@@ -1307,22 +1193,39 @@ effBlur.addEventListener('input', () => {
   scheduleEffectRebuildAndRender();
 });
 
+// === FIX #2: applyEffectsAllBtn с loading ===
 applyEffectsAllBtn.addEventListener('click', () => {
   const src = photos[selectedIndex];
   if (!src) return;
   if (!src.effects) src.effects = createDefaultEffects();
+  if (applyEffectsAllBtn.disabled) return;
 
   pushUndoSnapshot();
-  statusMsg.textContent = "Применяю эффекты...";
 
-  photos.forEach(p => {
-    p.effects = { ...src.effects };
-    rebuildPhotoRender(p);
-  });
+  const isHeavy = HEAVY_PRESETS.has(src.effects.preset);
+  const applyAll = () => {
+    photos.forEach(p => {
+      p.effects = { ...src.effects };
+      rebuildPhotoRender(p);
+    });
+    updateThumbsUI();
+    renderAll();
+    statusMsg.textContent = "Эффекты применены ко всем фото";
+  };
 
-  updateThumbsUI();
-  renderAll();
-  statusMsg.textContent = "Эффекты применены ко всем фото";
+  if (isHeavy) {
+    statusMsg.textContent = "Применяю эффекты...";
+    showLoading(`Применяю к ${photos.length} фото...`);
+    applyEffectsAllBtn.disabled = true;
+    setTimeout(() => {
+      try { applyAll(); } finally {
+        hideLoading();
+        applyEffectsAllBtn.disabled = false;
+      }
+    }, 50);
+  } else {
+    applyAll();
+  }
 });
 
 function applyPhotoScale(idx, newScale) {
@@ -1586,15 +1489,7 @@ function openCropModal(photo) {
   const oy = (SIZE - dispH) / 2;
 
   cropState = {
-    photoRef: photo,
-    iw,
-    ih,
-    rad,
-    scale,
-    ox,
-    oy,
-    dispW,
-    dispH,
+    photoRef: photo, iw, ih, rad, scale, ox, oy, dispW, dispH,
     box: { x: ox, y: oy, w: dispW, h: dispH },
     drag: null
   };
@@ -1635,14 +1530,8 @@ function drawCropScene() {
   for (let i = 1; i <= 2; i++) {
     const gx = box.x + (box.w * i) / 3;
     const gy = box.y + (box.h * i) / 3;
-    cropCtx.beginPath();
-    cropCtx.moveTo(gx, box.y);
-    cropCtx.lineTo(gx, box.y + box.h);
-    cropCtx.stroke();
-    cropCtx.beginPath();
-    cropCtx.moveTo(box.x, gy);
-    cropCtx.lineTo(box.x + box.w, gy);
-    cropCtx.stroke();
+    cropCtx.beginPath(); cropCtx.moveTo(gx, box.y); cropCtx.lineTo(gx, box.y + box.h); cropCtx.stroke();
+    cropCtx.beginPath(); cropCtx.moveTo(box.x, gy); cropCtx.lineTo(box.x + box.w, gy); cropCtx.stroke();
   }
   cropCtx.restore();
 
@@ -1656,10 +1545,8 @@ function drawCropScene() {
   cropCtx.lineWidth = 4;
 
   const corners = [
-    [box.x, box.y],
-    [box.x + box.w, box.y],
-    [box.x, box.y + box.h],
-    [box.x + box.w, box.y + box.h]
+    [box.x, box.y], [box.x + box.w, box.y],
+    [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]
   ];
 
   corners.forEach(([cx, cy]) => {
@@ -1715,8 +1602,7 @@ function moveCropDrag(clientX, clientY, event) {
   const dx = pt.x - d.startPt.x;
   const dy = pt.y - d.startPt.y;
 
-  const minX = cropState.ox;
-  const minY = cropState.oy;
+  const minX = cropState.ox, minY = cropState.oy;
   const maxX = cropState.ox + cropState.dispW;
   const maxY = cropState.oy + cropState.dispH;
 
@@ -1727,16 +1613,11 @@ function moveCropDrag(clientX, clientY, event) {
     b.x = Math.max(minX, Math.min(maxX - b.w, sb.x + dx));
     b.y = Math.max(minY, Math.min(maxY - b.h, sb.y + dy));
   } else {
-    let left = sb.x;
-    let right = sb.x + sb.w;
-    let top = sb.y;
-    let bottom = sb.y + sb.h;
-
+    let left = sb.x, right = sb.x + sb.w, top = sb.y, bottom = sb.y + sb.h;
     if (d.mode.includes('l')) left = Math.max(minX, Math.min(right - MIN_SIZE, sb.x + dx));
     if (d.mode.includes('r')) right = Math.min(maxX, Math.max(left + MIN_SIZE, sb.x + sb.w + dx));
     if (d.mode.includes('t')) top = Math.max(minY, Math.min(bottom - MIN_SIZE, sb.y + dy));
     if (d.mode.includes('b')) bottom = Math.min(maxY, Math.max(top + MIN_SIZE, sb.y + sb.h + dy));
-
     b = { x: left, y: top, w: right - left, h: bottom - top };
   }
 
@@ -1872,13 +1753,10 @@ function drawPresetBackground(c, W, H, bgId) {
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
 
-  if (bgId === 'white') {
-    c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
-  } else if (bgId === 'black') {
-    c.fillStyle = '#121214'; c.fillRect(0, 0, W, H);
-  } else if (bgId === 'cream') {
-    c.fillStyle = '#f7f1e3'; c.fillRect(0, 0, W, H);
-  } else if (bgId === 'sunset') {
+  if (bgId === 'white') { c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H); }
+  else if (bgId === 'black') { c.fillStyle = '#121214'; c.fillRect(0, 0, W, H); }
+  else if (bgId === 'cream') { c.fillStyle = '#f7f1e3'; c.fillRect(0, 0, W, H); }
+  else if (bgId === 'sunset') {
     const g = c.createLinearGradient(0, 0, W, H);
     g.addColorStop(0, '#ff9a9e'); g.addColorStop(0.5, '#fad0c4'); g.addColorStop(1, '#fbc2eb');
     c.fillStyle = g; c.fillRect(0, 0, W, H);
@@ -1927,14 +1805,10 @@ function drawPresetBackground(c, W, H, bgId) {
 
 function drawCustomBgCover(c, W, H) {
   if (!customBgImg) return;
-  const iw = customBgImg.width;
-  const ih = customBgImg.height;
+  const iw = customBgImg.width, ih = customBgImg.height;
   const sc = Math.max(W / iw, H / ih);
-  const dw = iw * sc;
-  const dh = ih * sc;
-  const dx = (W - dw) / 2;
-  const dy = (H - dh) / 2;
-
+  const dw = iw * sc, dh = ih * sc;
+  const dx = (W - dw) / 2, dy = (H - dh) / 2;
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.drawImage(customBgImg, dx, dy, dw, dh);
@@ -1955,23 +1829,17 @@ function drawTemplateBackground(c, W, H) {
   } else if (currentTemplate === 'blur') {
     const bg = photos[selectedIndex] || photos[0];
     c.fillStyle = '#d8d8e0'; c.fillRect(0, 0, W, H);
-
     if (bg && (bg.renderImg || bg.img)) {
       const src = bg.renderImg || bg.img;
       const iw = src.width || src.naturalWidth;
       const ih = src.height || src.naturalHeight;
       const sc = Math.max(W / iw, H / ih);
-      const dw = iw * sc;
-      const dh = ih * sc;
-      const dx = (W - dw) / 2;
-      const dy = (H - dh) / 2;
-
+      const dw = iw * sc, dh = ih * sc;
+      const dx = (W - dw) / 2, dy = (H - dh) / 2;
       try {
         c.save(); c.filter = 'blur(28px) brightness(0.9)';
         c.drawImage(src, dx, dy, dw, dh); c.restore();
-      } catch (e) {
-        c.drawImage(src, dx, dy, dw, dh);
-      }
+      } catch (e) { c.drawImage(src, dx, dy, dw, dh); }
     }
   } else {
     c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
@@ -2014,7 +1882,6 @@ function drawAdaptiveBacking(c, canvasW, canvasH, scale, tx, ty, pad) {
     const rad = ((p.rotation || 0) * Math.PI) / 180;
     const w = p.w + pad * 2;
     const h = p.h + pad * 2;
-
     maskCtx.save();
     maskCtx.translate(cx, cy);
     maskCtx.rotate(rad);
@@ -2028,15 +1895,10 @@ function drawAdaptiveBacking(c, canvasW, canvasH, scale, tx, ty, pad) {
   let borderColor = '#e6e6ef';
   let borderWidth = 2;
 
-  if (currentTemplate === 'polaroid') {
-    fillColor = '#ffffff'; borderColor = '#e6e6ef'; borderWidth = 2;
-  } else if (currentTemplate === 'gold') {
-    fillColor = '#1c1c20'; borderColor = '#d4af37'; borderWidth = 4;
-  } else if (currentTemplate === 'film') {
-    fillColor = '#1a1a1f'; borderColor = '#2e2e36'; borderWidth = 3;
-  } else if (currentTemplate === 'blur') {
-    fillColor = 'rgba(255,255,255,0.78)'; borderColor = 'rgba(255,255,255,0.95)'; borderWidth = 3;
-  }
+  if (currentTemplate === 'polaroid') { fillColor = '#ffffff'; borderColor = '#e6e6ef'; borderWidth = 2; }
+  else if (currentTemplate === 'gold') { fillColor = '#1c1c20'; borderColor = '#d4af37'; borderWidth = 4; }
+  else if (currentTemplate === 'film') { fillColor = '#1a1a1f'; borderColor = '#2e2e36'; borderWidth = 3; }
+  else if (currentTemplate === 'blur') { fillColor = 'rgba(255,255,255,0.78)'; borderColor = 'rgba(255,255,255,0.95)'; borderWidth = 3; }
 
   frameCanvas.width = canvasW;
   frameCanvas.height = canvasH;
@@ -2058,17 +1920,13 @@ function drawAdaptiveBacking(c, canvasW, canvasH, scale, tx, ty, pad) {
 
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
-
   if (borderWidth > 0) {
     const bw = Math.max(1, borderWidth * scale);
     for (let a = 0; a < 8; a++) {
       const ang = (Math.PI * 2 / 8) * a;
-      const dx = Math.cos(ang) * bw;
-      const dy = Math.sin(ang) * bw;
-      c.drawImage(borderMaskCanvas, dx, dy);
+      c.drawImage(borderMaskCanvas, Math.cos(ang) * bw, Math.sin(ang) * bw);
     }
   }
-
   c.drawImage(frameCanvas, 0, 0);
   c.restore();
 }
@@ -2111,8 +1969,7 @@ function drawFilmPerforation(c, W, H) {
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.fillStyle = '#ffffff';
-  const holeW = 14, holeH = 20, gap = 24;
-  const margin = 10;
+  const holeW = 14, holeH = 20, gap = 24, margin = 10;
   for (let y = margin; y < H - holeH; y += gap + holeH) {
     c.fillRect(margin, y, holeW, holeH);
     c.fillRect(W - margin - holeW, y, holeW, holeH);
@@ -2235,7 +2092,7 @@ function drawOverlay() {
   }
 }
 
-// --- Перемещение и примагничивание ---
+// --- Перемещение ---
 function getCanvasPoint(clientX, clientY) {
   const rect = overlayCanvas.getBoundingClientRect();
   return {
@@ -2250,14 +2107,12 @@ function hitTestPhoto(pt) {
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
     const rad = ((p.rotation || 0) * Math.PI) / 180;
-
     const dx = pt.x - cx;
     const dy = pt.y - cy;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
     const lx = dx * cos + dy * sin;
     const ly = -dx * sin + dy * cos;
-
     if (Math.abs(lx) <= p.w / 2 && Math.abs(ly) <= p.h / 2) return i;
   }
   return null;
@@ -2316,19 +2171,12 @@ function moveDrag(clientX, clientY, event) {
     const oBox = getRotatedAABB(other);
 
     const candX = [
-      oBox.maxX + SNAP_GAP,
-      oBox.minX - SNAP_GAP - pBox.w,
-      oBox.minX,
-      oBox.maxX - pBox.w,
-      (oBox.minX + oBox.maxX) / 2 - pBox.w / 2
+      oBox.maxX + SNAP_GAP, oBox.minX - SNAP_GAP - pBox.w,
+      oBox.minX, oBox.maxX - pBox.w, (oBox.minX + oBox.maxX) / 2 - pBox.w / 2
     ];
-
     const candY = [
-      oBox.maxY + SNAP_GAP,
-      oBox.minY - SNAP_GAP - pBox.h,
-      oBox.minY,
-      oBox.maxY - pBox.h,
-      (oBox.minY + oBox.maxY) / 2 - pBox.h / 2
+      oBox.maxY + SNAP_GAP, oBox.minY - SNAP_GAP - pBox.h,
+      oBox.minY, oBox.maxY - pBox.h, (oBox.minY + oBox.maxY) / 2 - pBox.h / 2
     ];
 
     candX.forEach(cxTarget => {
@@ -2364,8 +2212,7 @@ function moveDrag(clientX, clientY, event) {
   if (snapDeltaY !== null) p.y += snapDeltaY;
 
   activeSnap = (snapLineX !== null || snapLineY !== null)
-    ? { x: snapLineX, y: snapLineY }
-    : null;
+    ? { x: snapLineX, y: snapLineY } : null;
 
   scheduleRender();
 }
@@ -2422,7 +2269,6 @@ function renderFinalCenteredCanvas() {
     const sc = Math.min(1, maxSide / Math.max(customFrameImg.width, customFrameImg.height));
     const fw = Math.round(customFrameImg.width * sc);
     const fh = Math.round(customFrameImg.height * sc);
-
     finalCanvas.width = fw;
     finalCanvas.height = fh;
     finalCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2500,6 +2346,7 @@ function showSaveModal(dataUrl) {
   const closeModalBtn = document.getElementById('closeModalBtn');
 
   saveGalleryBtn.addEventListener('click', async () => {
+    if (saveGalleryBtn.disabled) return;
     saveGalleryBtn.disabled = true;
     saveGalleryBtn.textContent = "Отправляю...";
 
@@ -2545,9 +2392,7 @@ function showSaveModal(dataUrl) {
     saveGalleryBtn.textContent = "Сохранить в галерею";
   });
 
-  closeModalBtn.addEventListener('click', () => {
-    overlay.remove();
-  });
+  closeModalBtn.addEventListener('click', () => { overlay.remove(); });
 }
 
 // --- Утилиты ---
@@ -2654,5 +2499,6 @@ function loadImageFromSrc(src) {
   });
 }
 
-// Инициализация экрана
+// Инициализация
+currentModeValue = getCurrentModeValue();
 updateScreenMode();
