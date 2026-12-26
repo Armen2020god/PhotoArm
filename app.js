@@ -20,7 +20,7 @@ function applyTheme(theme, save = true) {
   document.documentElement.setAttribute('data-theme', theme);
   themeIcon.textContent = theme === 'dark' ? '☀' : '☾';
 
-  const bg = theme === 'dark' ? '#0d0d0f' : '#f4f4f6';
+  const bg = theme === 'dark' ? '#0c0d10' : '#f3f4f8';
   if (metaTheme) metaTheme.setAttribute('content', bg);
 
   try {
@@ -51,7 +51,9 @@ if (tg.onEvent) {
 }
 
 // --- Элементы ---
+const uploadSection = document.getElementById('uploadSection');
 const fileInput = document.getElementById('fileInput');
+const fileInputMore = document.getElementById('fileInputMore');
 const frameInput = document.getElementById('frameInput');
 const bgInput = document.getElementById('bgInput');
 const bgList = document.getElementById('bgList');
@@ -117,6 +119,22 @@ const cropResetBtn = document.getElementById('cropResetBtn');
 const cropApplyBtn = document.getElementById('cropApplyBtn');
 const cropCancelBtn = document.getElementById('cropCancelBtn');
 
+// Вкладки
+const dockTabs = document.getElementById('dockTabs');
+const panels = {
+  transform: document.getElementById('panel-transform'),
+  effects: document.getElementById('panel-effects'),
+  frame: document.getElementById('panel-frame')
+};
+
+dockTabs.addEventListener('click', (e) => {
+  const btn = e.target.closest('.dock-tab');
+  if (!btn) return;
+  const name = btn.dataset.panel;
+  document.querySelectorAll('.dock-tab').forEach(b => b.classList.toggle('active', b === btn));
+  Object.keys(panels).forEach(k => panels[k].classList.toggle('hidden', k !== name));
+});
+
 // --- Константы ---
 const MAX_PHOTOS = 10;
 const STAGE_W = 1000;
@@ -139,7 +157,6 @@ let swapFirstIndex = null;
 let dragState = null;
 let activeSnap = null;
 let renderScheduled = false;
-
 let cropState = null;
 
 let undoStack = [];
@@ -154,6 +171,13 @@ const borderMaskCanvas = document.createElement('canvas');
 const borderMaskCtx = borderMaskCanvas.getContext('2d');
 const finalCanvas = document.createElement('canvas');
 const finalCtx = finalCanvas.getContext('2d');
+
+function updateScreenMode() {
+  const hasPhotos = photos.length > 0;
+  uploadSection.classList.toggle('hidden', hasPhotos);
+  editorPanel.classList.toggle('hidden', !hasPhotos);
+  updateUndoButtonUI();
+}
 
 function createDefaultEffects() {
   return {
@@ -225,9 +249,7 @@ function applyScanlinesToCtx(x, w, h, alpha = 0.18, step = 4) {
   x.restore();
 }
 
-// --- Аниме-эффект высокого качества ---
 function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
-  // 1. Подготовка мягкой базы (убираем фотошум через downscale/upscale)
   const workC = document.createElement('canvas');
   workC.width = w;
   workC.height = h;
@@ -250,7 +272,6 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
   const imgData = wctx.getImageData(0, 0, w, h);
   let buf = imgData.data;
 
-  // 2. Двухпроходный билатеральный фильтр (сглаживание с сохранением границ)
   function bilateralPass(src, width, height, colorSigma) {
     const out = new Uint8ClampedArray(src.length);
     const inv2cs2 = 1 / (2 * colorSigma * colorSigma);
@@ -289,13 +310,11 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
   buf = bilateralPass(buf, w, h, 42);
   buf = bilateralPass(buf, w, h, 34);
 
-  // 3. Считаем яркость и контуры (Sobel по слегка размытой яркости)
   const gray = new Float32Array(w * h);
   for (let i = 0, k = 0; i < buf.length; i += 4, k++) {
     gray[k] = 0.299 * buf[i] + 0.587 * buf[i + 1] + 0.114 * buf[i + 2];
   }
 
-  // 3x3 box blur по серому для чистых линий
   const grayS = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let gx = 0; gx < w; gx++) {
@@ -319,7 +338,6 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
     return grayS[gy * w + gx];
   };
 
-  // 4. Аниме-цвет + cel-shading + чернильный контур
   const out = new Uint8ClampedArray(buf.length);
 
   for (let y = 0; y < h; y++) {
@@ -332,16 +350,13 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
       const l = 0.299 * r + 0.587 * g + 0.114 * b;
       const t = l / 255;
 
-      // Мягкая cel-постеризация по яркости (18 уровней, смешиваем с плавной)
       const lq = Math.round(t * 18) / 18 * 255;
       const l2 = l * 0.42 + lq * 0.58;
 
-      // Насыщенность и аниме-палитра
       r = l2 + (r - l) * 1.38 + 8;
       g = l2 + (g - l) * 1.34 + 5;
       b = l2 + (b - l) * 1.28 + 10;
 
-      // Тёплые блики/кожа и прохладные сиреневые тени
       if (t > 0.55) {
         const k = (t - 0.55) * 1.8;
         r += 12 * k;
@@ -354,12 +369,10 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
         b += 14 * k;
       }
 
-      // Приподнятые чёрные (аниме-кадр без «грязи»)
       r = r * 0.93 + 10;
       g = g * 0.93 + 9;
       b = b * 0.94 + 12;
 
-      // Контур Собеля
       const tl = at(gx - 1, y - 1);
       const tc = at(gx, y - 1);
       const tr = at(gx + 1, y - 1);
@@ -373,7 +386,6 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
       const gyv = -tl - 2 * tc - tr + bl + 2 * bc + br;
       const mag = Math.sqrt(gxv * gxv + gyv * gyv);
 
-      // Тонкие чёткие линии только по значимым границам
       const edge = smoothstep(30, 92, mag) * 0.86;
 
       const inkR = 24, inkG = 18, inkB = 36;
@@ -391,7 +403,6 @@ function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
   imgData.data.set(out);
   targetCtx.putImageData(imgData, 0, 0);
 
-  // 5. Мягкое свечение (bloom) для рисованного вида
   try {
     const bloomC = document.createElement('canvas');
     bloomC.width = w;
@@ -848,9 +859,7 @@ function beginSliderGestureUndo() {
 function updateUndoButtonUI() {
   const has = undoStack.length > 0;
   if (undoBtn) undoBtn.classList.toggle('hidden', !has);
-  if (undoActionBtn) {
-    undoActionBtn.disabled = !has;
-  }
+  if (undoActionBtn) undoActionBtn.disabled = !has;
 }
 
 function undoLastAction() {
@@ -888,23 +897,23 @@ function undoLastAction() {
   dragState = null;
 
   if (!photos.length) {
-    editorPanel.classList.add('hidden');
     canvas.width = 0;
     canvas.height = 0;
     overlayCanvas.width = 0;
     overlayCanvas.height = 0;
     previewThumbs.innerHTML = '';
-  } else {
-    if (selectedIndex >= photos.length) selectedIndex = photos.length - 1;
-    if (selectedIndex < 0) selectedIndex = 0;
-    editorPanel.classList.remove('hidden');
-    updateThumbsUI();
-    updatePhotoEditorUI();
-    renderAll();
+    updateScreenMode();
+    return;
   }
 
-  updateUndoButtonUI();
-  statusMsg.textContent = "Последнее действие отменено";
+  if (selectedIndex >= photos.length) selectedIndex = photos.length - 1;
+  if (selectedIndex < 0) selectedIndex = 0;
+  updateScreenMode();
+  updateThumbsUI();
+  updatePhotoEditorUI();
+  renderAll();
+
+  statusMsg.textContent = "Действие отменено";
 }
 
 if (undoBtn) undoBtn.addEventListener('click', undoLastAction);
@@ -917,20 +926,21 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// --- 1. Загрузка фото (до 10) ---
-fileInput.addEventListener('change', async (e) => {
-  const files = Array.from(e.target.files || []).slice(0, MAX_PHOTOS);
-  if (!files.length) return;
+// --- Загрузка фото ---
+async function loadPhotosFromFiles(files, append = false) {
+  const maxAllowed = append ? Math.max(0, MAX_PHOTOS - photos.length) : MAX_PHOTOS;
+  const list = Array.from(files || []).slice(0, maxAllowed);
+  if (!list.length) return;
 
   statusMsg.textContent = "Загружаю фотографии...";
 
   const loaded = [];
-  for (const file of files) {
+  for (const file of list) {
     try {
       const dataUrl = await fileToDataUrl(file);
       const img = await loadImageFromSrc(dataUrl);
       const aspect = img.width / img.height;
-      const p = {
+      loaded.push({
         dataUrl,
         img,
         renderImg: img,
@@ -944,8 +954,7 @@ fileInput.addEventListener('change', async (e) => {
         w: 0,
         h: 0,
         effects: createDefaultEffects()
-      };
-      loaded.push(p);
+      });
     } catch (err) {
       console.warn("Ошибка загрузки", err);
     }
@@ -956,39 +965,48 @@ fileInput.addEventListener('change', async (e) => {
     return;
   }
 
-  if (photos.length) {
-    pushUndoSnapshot();
+  if (photos.length) pushUndoSnapshot();
+
+  if (append) {
+    photos = photos.concat(loaded);
+  } else {
+    photos = loaded;
+    selectedIndex = 0;
   }
 
-  photos = loaded;
-  selectedIndex = 0;
   swapMode = false;
   swapFirstIndex = null;
   updateSwapButtonUI();
 
-  editorPanel.classList.remove('hidden');
+  updateScreenMode();
   autoArrangePhotos();
   updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
   updateUndoButtonUI();
 
-  statusMsg.textContent = `Загружено: ${photos.length}. Выбери фото и двигай по полю.`;
+  statusMsg.textContent = `Загружено: ${photos.length}. Нажми на фото для редактирования`;
+}
+
+fileInput.addEventListener('change', async (e) => {
+  await loadPhotosFromFiles(e.target.files, false);
+  fileInput.value = '';
 });
 
-// --- 2. Авто-раскладка ---
+fileInputMore.addEventListener('change', async (e) => {
+  await loadPhotosFromFiles(e.target.files, true);
+  fileInputMore.value = '';
+});
+
+// --- Авто-раскладка ---
 function autoArrangePhotos() {
   const N = photos.length;
   if (!N) return;
 
   const mode = getCurrentModeValue();
-
   let cols = 1;
-  if (mode === 'frame') {
-    cols = N <= 3 ? 1 : (N <= 8 ? 2 : 3);
-  } else {
-    cols = N === 1 ? 1 : (N <= 4 ? 2 : 3);
-  }
+  if (mode === 'frame') cols = N <= 3 ? 1 : (N <= 8 ? 2 : 3);
+  else cols = N === 1 ? 1 : (N <= 4 ? 2 : 3);
 
   const gap = SNAP_GAP;
   const margin = 90;
@@ -1007,10 +1025,7 @@ function autoArrangePhotos() {
     const tempSizes = chunk.map(p => {
       let w = maxW;
       let h = w / p.aspect;
-      if (h > maxH) {
-        h = maxH;
-        w = h * p.aspect;
-      }
+      if (h > maxH) { h = maxH; w = h * p.aspect; }
       return { p, w, h };
     });
 
@@ -1039,7 +1054,7 @@ function autoArrangePhotos() {
   });
 }
 
-// --- 3. Миниатюры ---
+// --- Миниатюры ---
 function updateThumbsUI() {
   previewThumbs.innerHTML = '';
 
@@ -1087,13 +1102,12 @@ function removePhoto(idx) {
   photos.splice(idx, 1);
 
   if (!photos.length) {
-    editorPanel.classList.add('hidden');
     canvas.width = 0;
     canvas.height = 0;
     overlayCanvas.width = 0;
     overlayCanvas.height = 0;
     statusMsg.textContent = "";
-    updateUndoButtonUI();
+    updateScreenMode();
     return;
   }
 
@@ -1104,10 +1118,9 @@ function removePhoto(idx) {
   updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
-  updateUndoButtonUI();
 }
 
-// --- 4. Режим, шаблоны, своя рамка, фоны ---
+// --- Формат / шаблон / фон ---
 document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', () => {
     pushUndoSnapshot();
@@ -1128,18 +1141,13 @@ templateList.addEventListener('click', (e) => {
   btn.classList.add('active');
   currentTemplate = btn.dataset.tpl;
 
-  if (currentTemplate === 'custom') {
-    customFrameBox.classList.remove('hidden');
-  } else {
-    customFrameBox.classList.add('hidden');
-  }
+  customFrameBox.classList.toggle('hidden', currentTemplate !== 'custom');
   renderAll();
 });
 
 frameInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-
   pushUndoSnapshot();
 
   customFrameImg = await loadImageFromFile(file);
@@ -1170,7 +1178,6 @@ bgList.addEventListener('click', (e) => {
 bgInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-
   pushUndoSnapshot();
 
   customBgImg = await loadImageFromFile(file);
@@ -1181,7 +1188,7 @@ bgInput.addEventListener('change', async (e) => {
   renderAll();
 });
 
-// --- 5. Редактор выбранного фото ---
+// --- Редактор ---
 function updatePhotoEditorUI() {
   if (!photos.length) {
     photoEditor.classList.add('hidden');
@@ -1242,7 +1249,6 @@ effectPresets.addEventListener('click', (e) => {
   if (p.effects.preset === btn.dataset.effect) return;
 
   pushUndoSnapshot();
-
   p.effects.preset = btn.dataset.effect;
 
   document.querySelectorAll('.effect-btn').forEach(b => b.classList.remove('active'));
@@ -1307,7 +1313,7 @@ applyEffectsAllBtn.addEventListener('click', () => {
   if (!src.effects) src.effects = createDefaultEffects();
 
   pushUndoSnapshot();
-  statusMsg.textContent = "Применяю эффекты ко всем фото...";
+  statusMsg.textContent = "Применяю эффекты...";
 
   photos.forEach(p => {
     p.effects = { ...src.effects };
@@ -1439,7 +1445,6 @@ resetPhotoBtn.addEventListener('click', () => {
   if (!p) return;
 
   pushUndoSnapshot();
-
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h / 2;
 
@@ -1464,7 +1469,7 @@ autoLayoutBtn.addEventListener('click', () => {
   autoArrangePhotos();
   updatePhotoEditorUI();
   renderAll();
-  statusMsg.textContent = "Фото выстроены по центру автоматически";
+  statusMsg.textContent = "Сетка обновлена";
 });
 
 layerUpBtn.addEventListener('click', () => {
@@ -1491,16 +1496,14 @@ layerDownBtn.addEventListener('click', () => {
   renderAll();
 });
 
-// --- Обмен местами ---
+// --- Обмен ---
 function updateSwapButtonUI() {
   if (swapMode) {
     swapModeBtn.classList.add('active');
-    swapModeBtn.textContent = swapFirstIndex === null
-      ? "Выбери 1-е фото"
-      : "Выбери 2-е фото";
+    swapModeBtn.textContent = swapFirstIndex === null ? "1-е фото" : "2-е фото";
   } else {
     swapModeBtn.classList.remove('active');
-    swapModeBtn.textContent = "⇄ Поменять местами";
+    swapModeBtn.textContent = "⇄ Местами";
   }
 }
 
@@ -1532,7 +1535,6 @@ function handleSwapClick(idx) {
   }
 
   pushUndoSnapshot();
-
   const a = photos[swapFirstIndex];
   const b = photos[idx];
 
@@ -1552,7 +1554,7 @@ function handleSwapClick(idx) {
   renderAll();
 }
 
-// --- ОБРЕЗКА ФОТО ---
+// --- Обрезка ---
 cropModeBtn.addEventListener('click', () => {
   const p = photos[selectedIndex];
   if (!p) return;
@@ -1693,21 +1695,13 @@ function startCropDrag(clientX, clientY) {
 
   for (const c of corners) {
     if (Math.hypot(pt.x - c.x, pt.y - c.y) <= handleR) {
-      cropState.drag = {
-        mode: c.name,
-        startPt: pt,
-        startBox: { ...b }
-      };
+      cropState.drag = { mode: c.name, startPt: pt, startBox: { ...b } };
       return;
     }
   }
 
   if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
-    cropState.drag = {
-      mode: 'move',
-      startPt: pt,
-      startBox: { ...b }
-    };
+    cropState.drag = { mode: 'move', startPt: pt, startBox: { ...b } };
   }
 }
 
@@ -1738,18 +1732,10 @@ function moveCropDrag(clientX, clientY, event) {
     let top = sb.y;
     let bottom = sb.y + sb.h;
 
-    if (d.mode.includes('l')) {
-      left = Math.max(minX, Math.min(right - MIN_SIZE, sb.x + dx));
-    }
-    if (d.mode.includes('r')) {
-      right = Math.min(maxX, Math.max(left + MIN_SIZE, sb.x + sb.w + dx));
-    }
-    if (d.mode.includes('t')) {
-      top = Math.max(minY, Math.min(bottom - MIN_SIZE, sb.y + dy));
-    }
-    if (d.mode.includes('b')) {
-      bottom = Math.min(maxY, Math.max(top + MIN_SIZE, sb.y + sb.h + dy));
-    }
+    if (d.mode.includes('l')) left = Math.max(minX, Math.min(right - MIN_SIZE, sb.x + dx));
+    if (d.mode.includes('r')) right = Math.min(maxX, Math.max(left + MIN_SIZE, sb.x + sb.w + dx));
+    if (d.mode.includes('t')) top = Math.max(minY, Math.min(bottom - MIN_SIZE, sb.y + dy));
+    if (d.mode.includes('b')) bottom = Math.min(maxY, Math.max(top + MIN_SIZE, sb.y + sb.h + dy));
 
     b = { x: left, y: top, w: right - left, h: bottom - top };
   }
@@ -1788,12 +1774,7 @@ window.addEventListener('mouseup', endCropDrag);
 
 cropResetBtn.addEventListener('click', () => {
   if (!cropState) return;
-  cropState.box = {
-    x: cropState.ox,
-    y: cropState.oy,
-    w: cropState.dispW,
-    h: cropState.dispH
-  };
+  cropState.box = { x: cropState.ox, y: cropState.oy, w: cropState.dispW, h: cropState.dispH };
   drawCropScene();
 });
 
@@ -1804,7 +1785,6 @@ cropCancelBtn.addEventListener('click', () => {
 
 cropApplyBtn.addEventListener('click', () => {
   if (!cropState) return;
-
   const { photoRef, iw, ih, rad, scale, ox, oy, dispW, dispH, box } = cropState;
 
   if (box.w < 20 || box.h < 20) {
@@ -1823,19 +1803,13 @@ cropApplyBtn.addEventListener('click', () => {
   outCanvas.height = outH;
   const outCtx = outCanvas.getContext('2d');
 
-  outCtx.setTransform(
-    1 / scale, 0,
-    0, 1 / scale,
-    -box.x / scale, -box.y / scale
-  );
-
+  outCtx.setTransform(1 / scale, 0, 0, 1 / scale, -box.x / scale, -box.y / scale);
   outCtx.translate(ox + dispW / 2, oy + dispH / 2);
   outCtx.rotate(rad);
   outCtx.drawImage(photoRef.img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
 
   const cx = photoRef.x + photoRef.w / 2;
   const cy = photoRef.y + photoRef.h / 2;
-
   const prevBaseW = photoRef.baseW || photoRef.w || 200;
 
   photoRef.img = outCanvas;
@@ -1860,7 +1834,7 @@ cropApplyBtn.addEventListener('click', () => {
   statusMsg.textContent = "Фото обрезано";
 });
 
-// --- 6. Отрисовка предпросмотра ---
+// --- Отрисовка ---
 function scheduleRender() {
   if (renderScheduled) return;
   renderScheduled = true;
@@ -1885,10 +1859,8 @@ function renderAll() {
     drawCustomScene(ctx, STAGE_W, STAGE_H);
   } else {
     drawTemplateBackground(ctx, STAGE_W, STAGE_H);
-
     const pad = getTemplatePad(currentTemplate);
     drawAdaptiveBacking(ctx, STAGE_W, STAGE_H, 1, 0, 0, pad);
-
     photos.forEach((p) => drawPhotoItem(ctx, p));
     drawTemplateForeground(ctx, STAGE_W, STAGE_H);
   }
@@ -1901,79 +1873,53 @@ function drawPresetBackground(c, W, H, bgId) {
   c.setTransform(1, 0, 0, 1, 0, 0);
 
   if (bgId === 'white') {
-    c.fillStyle = '#ffffff';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
   } else if (bgId === 'black') {
-    c.fillStyle = '#121214';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#121214'; c.fillRect(0, 0, W, H);
   } else if (bgId === 'cream') {
-    c.fillStyle = '#f7f1e3';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#f7f1e3'; c.fillRect(0, 0, W, H);
   } else if (bgId === 'sunset') {
     const g = c.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, '#ff9a9e');
-    g.addColorStop(0.5, '#fad0c4');
-    g.addColorStop(1, '#fbc2eb');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
+    g.addColorStop(0, '#ff9a9e'); g.addColorStop(0.5, '#fad0c4'); g.addColorStop(1, '#fbc2eb');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
   } else if (bgId === 'ocean') {
     const g = c.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, '#2193b0');
-    g.addColorStop(1, '#6dd5ed');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
+    g.addColorStop(0, '#2193b0'); g.addColorStop(1, '#6dd5ed');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
   } else if (bgId === 'purple') {
     const g = c.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, '#667eea');
-    g.addColorStop(1, '#764ba2');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
+    g.addColorStop(0, '#667eea'); g.addColorStop(1, '#764ba2');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
   } else if (bgId === 'mint') {
     const g = c.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, '#d4fc79');
-    g.addColorStop(1, '#96e6a1');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
+    g.addColorStop(0, '#d4fc79'); g.addColorStop(1, '#96e6a1');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
   } else if (bgId === 'peach') {
     const g = c.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, '#ffecd2');
-    g.addColorStop(1, '#fcb69f');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
+    g.addColorStop(0, '#ffecd2'); g.addColorStop(1, '#fcb69f');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
   } else if (bgId === 'dots') {
-    c.fillStyle = '#f7f7fb';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#f7f7fb'; c.fillRect(0, 0, W, H);
     c.fillStyle = '#c8c8d8';
     const step = Math.max(18, Math.round(W / 45));
     const r = Math.max(2, step * 0.14);
     for (let y = step / 2; y < H; y += step) {
       for (let x = step / 2; x < W; x += step) {
-        c.beginPath();
-        c.arc(x, y, r, 0, Math.PI * 2);
-        c.fill();
+        c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
       }
     }
   } else if (bgId === 'grid') {
-    c.fillStyle = '#ffffff';
-    c.fillRect(0, 0, W, H);
-    c.strokeStyle = '#e5e5ef';
-    c.lineWidth = Math.max(1, W / 700);
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
+    c.strokeStyle = '#e5e5ef'; c.lineWidth = Math.max(1, W / 700);
     const step = Math.max(22, Math.round(W / 40));
     for (let x = 0; x <= W; x += step) {
-      c.beginPath();
-      c.moveTo(x, 0);
-      c.lineTo(x, H);
-      c.stroke();
+      c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke();
     }
     for (let y = 0; y <= H; y += step) {
-      c.beginPath();
-      c.moveTo(0, y);
-      c.lineTo(W, y);
-      c.stroke();
+      c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke();
     }
   } else {
-    c.fillStyle = '#ffffff';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
   }
 
   c.restore();
@@ -1996,29 +1942,19 @@ function drawCustomBgCover(c, W, H) {
 }
 
 function drawTemplateBackground(c, W, H) {
-  if (currentBg === 'custom' && customBgImg) {
-    drawCustomBgCover(c, W, H);
-    return;
-  }
-
-  if (currentBg !== 'default') {
-    drawPresetBackground(c, W, H, currentBg);
-    return;
-  }
+  if (currentBg === 'custom' && customBgImg) { drawCustomBgCover(c, W, H); return; }
+  if (currentBg !== 'default') { drawPresetBackground(c, W, H, currentBg); return; }
 
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
 
   if (currentTemplate === 'gold') {
-    c.fillStyle = '#121214';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#121214'; c.fillRect(0, 0, W, H);
   } else if (currentTemplate === 'film') {
-    c.fillStyle = '#0e0e11';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#0e0e11'; c.fillRect(0, 0, W, H);
   } else if (currentTemplate === 'blur') {
     const bg = photos[selectedIndex] || photos[0];
-    c.fillStyle = '#d8d8e0';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#d8d8e0'; c.fillRect(0, 0, W, H);
 
     if (bg && (bg.renderImg || bg.img)) {
       const src = bg.renderImg || bg.img;
@@ -2031,19 +1967,15 @@ function drawTemplateBackground(c, W, H) {
       const dy = (H - dh) / 2;
 
       try {
-        c.save();
-        c.filter = 'blur(28px) brightness(0.9)';
-        c.drawImage(src, dx, dy, dw, dh);
-        c.restore();
+        c.save(); c.filter = 'blur(28px) brightness(0.9)';
+        c.drawImage(src, dx, dy, dw, dh); c.restore();
       } catch (e) {
         c.drawImage(src, dx, dy, dw, dh);
       }
     }
   } else {
-    c.fillStyle = '#ffffff';
-    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
   }
-
   c.restore();
 }
 
@@ -2061,20 +1993,9 @@ function getRotatedAABB(p) {
   const rad = ((p.rotation || 0) * Math.PI) / 180;
   const c = Math.abs(Math.cos(rad));
   const s = Math.abs(Math.sin(rad));
-
   const ex = (p.w / 2) * c + (p.h / 2) * s;
   const ey = (p.w / 2) * s + (p.h / 2) * c;
-
-  return {
-    minX: cx - ex,
-    maxX: cx + ex,
-    minY: cy - ey,
-    maxY: cy + ey,
-    w: ex * 2,
-    h: ey * 2,
-    cx,
-    cy
-  };
+  return { minX: cx - ex, maxX: cx + ex, minY: cy - ey, maxY: cy + ey, w: ex * 2, h: ey * 2, cx, cy };
 }
 
 function drawAdaptiveBacking(c, canvasW, canvasH, scale, tx, ty, pad) {
@@ -2101,7 +2022,6 @@ function drawAdaptiveBacking(c, canvasW, canvasH, scale, tx, ty, pad) {
     maskCtx.fill();
     maskCtx.restore();
   });
-
   maskCtx.restore();
 
   let fillColor = '#ffffff';
@@ -2109,21 +2029,13 @@ function drawAdaptiveBacking(c, canvasW, canvasH, scale, tx, ty, pad) {
   let borderWidth = 2;
 
   if (currentTemplate === 'polaroid') {
-    fillColor = '#ffffff';
-    borderColor = '#e6e6ef';
-    borderWidth = 2;
+    fillColor = '#ffffff'; borderColor = '#e6e6ef'; borderWidth = 2;
   } else if (currentTemplate === 'gold') {
-    fillColor = '#1c1c20';
-    borderColor = '#d4af37';
-    borderWidth = 4;
+    fillColor = '#1c1c20'; borderColor = '#d4af37'; borderWidth = 4;
   } else if (currentTemplate === 'film') {
-    fillColor = '#1a1a1f';
-    borderColor = '#2e2e36';
-    borderWidth = 3;
+    fillColor = '#1a1a1f'; borderColor = '#2e2e36'; borderWidth = 3;
   } else if (currentTemplate === 'blur') {
-    fillColor = 'rgba(255,255,255,0.78)';
-    borderColor = 'rgba(255,255,255,0.95)';
-    borderWidth = 3;
+    fillColor = 'rgba(255,255,255,0.78)'; borderColor = 'rgba(255,255,255,0.95)'; borderWidth = 3;
   }
 
   frameCanvas.width = canvasW;
@@ -2183,9 +2095,7 @@ function drawPhotoItem(c, p) {
   c.rotate(rad);
   roundRectPath(c, -p.w / 2, -p.h / 2, p.w, p.h, 14);
   c.lineWidth = 2.5;
-  c.strokeStyle = currentTemplate === 'gold'
-    ? '#d4af37'
-    : 'rgba(0,0,0,0.08)';
+  c.strokeStyle = currentTemplate === 'gold' ? '#d4af37' : 'rgba(0,0,0,0.08)';
   c.stroke();
   c.restore();
 }
@@ -2219,16 +2129,11 @@ function drawCustomScene(c, W, H) {
   const ox = (W - fw) / 2;
   const oy = (H - fh) / 2;
 
-  if (currentBg === 'custom' && customBgImg) {
-    drawCustomBgCover(c, W, H);
-  } else if (currentBg !== 'default') {
-    drawPresetBackground(c, W, H, currentBg);
-  } else {
-    c.save();
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.fillStyle = '#ffffff';
-    c.fillRect(0, 0, W, H);
-    c.restore();
+  if (currentBg === 'custom' && customBgImg) drawCustomBgCover(c, W, H);
+  else if (currentBg !== 'default') drawPresetBackground(c, W, H, currentBg);
+  else {
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H); c.restore();
   }
 
   const hole = customFrameHole || {
@@ -2249,7 +2154,6 @@ function drawCustomScene(c, W, H) {
   const fit = Math.min(hw / bw, hh / bh);
   const cx = (bbox.minX + bbox.maxX) / 2;
   const cy = (bbox.minY + bbox.maxY) / 2;
-
   const photoTx = (hx + hw / 2) - cx * fit;
   const photoTy = (hy + hh / 2) - cy * fit;
 
@@ -2273,7 +2177,6 @@ function drawOverlay() {
 
   photos.forEach((p, idx) => {
     const aabb = getRotatedAABB(p);
-
     const badgeR = 15;
     octx.save();
     octx.beginPath();
@@ -2321,22 +2224,18 @@ function drawOverlay() {
     octx.lineWidth = 4;
     octx.setLineDash([10, 8]);
     if (activeSnap.x !== null) {
-      octx.beginPath();
-      octx.moveTo(activeSnap.x, 0);
-      octx.lineTo(activeSnap.x, overlayCanvas.height);
-      octx.stroke();
+      octx.beginPath(); octx.moveTo(activeSnap.x, 0);
+      octx.lineTo(activeSnap.x, overlayCanvas.height); octx.stroke();
     }
     if (activeSnap.y !== null) {
-      octx.beginPath();
-      octx.moveTo(0, activeSnap.y);
-      octx.lineTo(overlayCanvas.width, activeSnap.y);
-      octx.stroke();
+      octx.beginPath(); octx.moveTo(0, activeSnap.y);
+      octx.lineTo(overlayCanvas.width, activeSnap.y); octx.stroke();
     }
     octx.restore();
   }
 }
 
-// --- 7. Перемещение и примагничивание ---
+// --- Перемещение и примагничивание ---
 function getCanvasPoint(clientX, clientY) {
   const rect = overlayCanvas.getBoundingClientRect();
   return {
@@ -2354,16 +2253,12 @@ function hitTestPhoto(pt) {
 
     const dx = pt.x - cx;
     const dy = pt.y - cy;
-
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-
     const lx = dx * cos + dy * sin;
     const ly = -dx * sin + dy * cos;
 
-    if (Math.abs(lx) <= p.w / 2 && Math.abs(ly) <= p.h / 2) {
-      return i;
-    }
+    if (Math.abs(lx) <= p.w / 2 && Math.abs(ly) <= p.h / 2) return i;
   }
   return null;
 }
@@ -2373,10 +2268,7 @@ function startDrag(clientX, clientY) {
   const idx = hitTestPhoto(pt);
   if (idx === null) return;
 
-  if (swapMode) {
-    handleSwapClick(idx);
-    return;
-  }
+  if (swapMode) { handleSwapClick(idx); return; }
 
   selectedIndex = idx;
   updateThumbsUI();
@@ -2415,17 +2307,12 @@ function moveDrag(clientX, clientY, event) {
   p.y = ny;
 
   const pBox = getRotatedAABB(p);
-
-  let bestDx = Infinity;
-  let bestDy = Infinity;
-  let snapDeltaX = null;
-  let snapDeltaY = null;
-  let snapLineX = null;
-  let snapLineY = null;
+  let bestDx = Infinity, bestDy = Infinity;
+  let snapDeltaX = null, snapDeltaY = null;
+  let snapLineX = null, snapLineY = null;
 
   photos.forEach((other, idx) => {
     if (idx === dragState.index) return;
-
     const oBox = getRotatedAABB(other);
 
     const candX = [
@@ -2451,13 +2338,9 @@ function moveDrag(clientX, clientY, event) {
         if (yOverlap) {
           bestDx = d;
           snapDeltaX = cxTarget - pBox.minX;
-          if (Math.abs(cxTarget - (oBox.maxX + SNAP_GAP)) < 0.5) {
-            snapLineX = oBox.maxX + SNAP_GAP / 2;
-          } else if (Math.abs(cxTarget - (oBox.minX - SNAP_GAP - pBox.w)) < 0.5) {
-            snapLineX = oBox.minX - SNAP_GAP / 2;
-          } else {
-            snapLineX = cxTarget + pBox.w / 2;
-          }
+          if (Math.abs(cxTarget - (oBox.maxX + SNAP_GAP)) < 0.5) snapLineX = oBox.maxX + SNAP_GAP / 2;
+          else if (Math.abs(cxTarget - (oBox.minX - SNAP_GAP - pBox.w)) < 0.5) snapLineX = oBox.minX - SNAP_GAP / 2;
+          else snapLineX = cxTarget + pBox.w / 2;
         }
       }
     });
@@ -2469,13 +2352,9 @@ function moveDrag(clientX, clientY, event) {
         if (xOverlap) {
           bestDy = d;
           snapDeltaY = cyTarget - pBox.minY;
-          if (Math.abs(cyTarget - (oBox.maxY + SNAP_GAP)) < 0.5) {
-            snapLineY = oBox.maxY + SNAP_GAP / 2;
-          } else if (Math.abs(cyTarget - (oBox.minY - SNAP_GAP - pBox.h)) < 0.5) {
-            snapLineY = oBox.minY - SNAP_GAP / 2;
-          } else {
-            snapLineY = cyTarget + pBox.h / 2;
-          }
+          if (Math.abs(cyTarget - (oBox.maxY + SNAP_GAP)) < 0.5) snapLineY = oBox.maxY + SNAP_GAP / 2;
+          else if (Math.abs(cyTarget - (oBox.minY - SNAP_GAP - pBox.h)) < 0.5) snapLineY = oBox.minY - SNAP_GAP / 2;
+          else snapLineY = cyTarget + pBox.h / 2;
         }
       }
     });
@@ -2523,10 +2402,9 @@ window.addEventListener('mousemove', (e) => {
 });
 window.addEventListener('mouseup', endDrag);
 
-// --- 8. Центрированный экспорт ---
+// --- Экспорт ---
 function computeBBox() {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-
   photos.forEach(p => {
     const b = getRotatedAABB(p);
     if (b.minX < minX) minX = b.minX;
@@ -2534,7 +2412,6 @@ function computeBBox() {
     if (b.maxX > maxX) maxX = b.maxX;
     if (b.maxY > maxY) maxY = b.maxY;
   });
-
   if (!isFinite(minX)) return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
   return { minX, minY, maxX, maxY };
 }
@@ -2555,7 +2432,6 @@ function renderFinalCenteredCanvas() {
 
   const bbox = computeBBox();
   const pad = getTemplatePad(currentTemplate);
-
   const bboxW = Math.max(1, bbox.maxX - bbox.minX);
   const bboxH = Math.max(1, bbox.maxY - bbox.minY);
 
@@ -2592,7 +2468,6 @@ function renderFinalCenteredCanvas() {
   return finalCanvas;
 }
 
-// --- 9. Сохранение ---
 downloadBtn.addEventListener('click', () => {
   renderFinalCenteredCanvas();
   const dataUrl = finalCanvas.toDataURL('image/jpeg', 0.92);
@@ -2675,7 +2550,7 @@ function showSaveModal(dataUrl) {
   });
 }
 
-// --- 10. Утилиты ---
+// --- Утилиты ---
 function detectTransparentHole(img) {
   const c = document.createElement('canvas');
   c.width = img.width;
@@ -2778,3 +2653,6 @@ function loadImageFromSrc(src) {
     img.src = src;
   });
 }
+
+// Инициализация экрана
+updateScreenMode();
