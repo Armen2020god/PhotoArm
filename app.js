@@ -2637,4 +2637,144 @@ function showSaveModal(dataUrl) {
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ chatId: chatId, image: dataUrl })
         });
-        const json = await res.json
+        const json = await res.json();
+
+        if (json.status === "ok") {
+          modalStatus.textContent = "Отправлено в чат бота. Закрываю...";
+          saveGalleryBtn.textContent = "Отправлено ✓";
+          setTimeout(() => tg.close(), 900);
+          return;
+        } else {
+          modalStatus.textContent = "Ошибка: " + (json.message || "неизвестно");
+        }
+      } catch (err) {
+        modalStatus.textContent = "Сервер не ответил. Пробую другой способ...";
+      }
+    }
+
+    try {
+      const blob = dataUrlToBlob(dataUrl);
+      const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Моё фото' });
+        modalStatus.textContent = "Открыто меню «Поделиться».";
+        saveGalleryBtn.disabled = false;
+        saveGalleryBtn.textContent = "Сохранить в галерею";
+        return;
+      }
+    } catch (e) {}
+
+    modalStatus.textContent = "Удерживай фото выше → «Сохранить изображение».";
+    saveGalleryBtn.disabled = false;
+    saveGalleryBtn.textContent = "Сохранить в галерею";
+  });
+
+  closeModalBtn.addEventListener('click', () => {
+    overlay.remove();
+  });
+}
+
+// --- 10. Утилиты ---
+function detectTransparentHole(img) {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0);
+
+  const w = c.width, h = c.height;
+  const data = x.getImageData(0, 0, w, h).data;
+  const alphaAt = (px, py) => data[(py * w + px) * 4 + 3];
+
+  const outside = new Uint8Array(w * h);
+  const queue = [];
+  const push = (px, py) => {
+    const idx = py * w + px;
+    if (!outside[idx] && alphaAt(px, py) < 180) {
+      outside[idx] = 1;
+      queue.push(idx);
+    }
+  };
+
+  for (let px = 0; px < w; px++) { push(px, 0); push(px, h - 1); }
+  for (let py = 0; py < h; py++) { push(0, py); push(w - 1, py); }
+
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head++];
+    const px = idx % w;
+    const py = Math.floor(idx / w);
+    if (px > 0) push(px - 1, py);
+    if (px < w - 1) push(px + 1, py);
+    if (py > 0) push(px, py - 1);
+    if (py < h - 1) push(px, py + 1);
+  }
+
+  let minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const idx = py * w + px;
+      if (!outside[idx] && alphaAt(px, py) < 180) {
+        count++;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+  }
+
+  if (count > (w * h * 0.05)) {
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  }
+  return {
+    x: Math.round(w * 0.08),
+    y: Math.round(h * 0.08),
+    w: Math.round(w * 0.84),
+    h: Math.round(h * 0.84)
+  };
+}
+
+function roundRectPath(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+function dataUrlToBlob(dataUrl) {
+  const parts = dataUrl.split(',');
+  const mime = parts[0].match(/:(.*?);/)[1];
+  const bstr = atob(parts[1]);
+  const n = bstr.length;
+  const u8arr = new Uint8Array(n);
+  for (let i = 0; i < n; i++) u8arr[i] = bstr.charCodeAt(i);
+  return new Blob([u8arr], { type: mime });
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageFromFile(file) {
+  return fileToDataUrl(file).then(loadImageFromSrc);
+}
+
+function loadImageFromSrc(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
