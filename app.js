@@ -142,7 +142,6 @@ let renderScheduled = false;
 
 let cropState = null;
 
-// --- Undo ---
 let undoStack = [];
 let sliderGestureActive = false;
 let sliderGestureTimer = null;
@@ -292,6 +291,95 @@ function rebuildPhotoRender(p) {
       x.fillStyle = grad;
       x.fillRect(0, 0, w, h);
       x.restore();
+    } else if (preset === 'cartoon') {
+      // Мультяшный эффект: сглаживание + постеризация цветов + контуры Собеля
+      const smoothC = document.createElement('canvas');
+      smoothC.width = w;
+      smoothC.height = h;
+      const sctx = smoothC.getContext('2d', { willReadFrequently: true });
+
+      const dsW = Math.max(1, Math.round(w / 3));
+      const dsH = Math.max(1, Math.round(h / 3));
+      const smallC = document.createElement('canvas');
+      smallC.width = dsW;
+      smallC.height = dsH;
+      const smCtx = smallC.getContext('2d');
+      smCtx.drawImage(c, 0, 0, dsW, dsH);
+
+      try {
+        sctx.filter = 'blur(1px)';
+        sctx.imageSmoothingEnabled = true;
+        sctx.drawImage(smallC, 0, 0, w, h);
+        sctx.filter = 'none';
+      } catch (err) {
+        sctx.drawImage(smallC, 0, 0, w, h);
+      }
+
+      const smoothData = sctx.getImageData(0, 0, w, h);
+      const sData = smoothData.data;
+
+      const gray = new Float32Array(w * h);
+      for (let i = 0, k = 0; i < sData.length; i += 4, k++) {
+        gray[k] = 0.299 * sData[i] + 0.587 * sData[i + 1] + 0.114 * sData[i + 2];
+      }
+
+      const levels = 5;
+      const step = 255 / (levels - 1);
+
+      const at = (gx, gy) => {
+        if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
+        return gray[gy * w + gx];
+      };
+
+      const out = new Uint8ClampedArray(sData.length);
+
+      for (let y = 0; y < h; y++) {
+        for (let gx = 0; gx < w; gx++) {
+          const idx = (y * w + gx) * 4;
+
+          const tl = at(gx - 1, y - 1);
+          const tc = at(gx, y - 1);
+          const tr = at(gx + 1, y - 1);
+          const ml = at(gx - 1, y);
+          const mr = at(gx + 1, y);
+          const bl = at(gx - 1, y + 1);
+          const bc = at(gx, y + 1);
+          const br = at(gx + 1, y + 1);
+
+          const gxv = -tl - 2 * ml - bl + tr + 2 * mr + br;
+          const gyv = -tl - 2 * tc - tr + bl + 2 * bc + br;
+          const mag = Math.sqrt(gxv * gxv + gyv * gyv);
+
+          if (mag > 55) {
+            // Тёмный мультяшный контур
+            out[idx] = 20;
+            out[idx + 1] = 18;
+            out[idx + 2] = 26;
+            out[idx + 3] = 255;
+          } else {
+            let r = sData[idx];
+            let g = sData[idx + 1];
+            let b = sData[idx + 2];
+
+            const l = 0.299 * r + 0.587 * g + 0.114 * b;
+            r = clamp255(l + (r - l) * 1.45 + 8);
+            g = clamp255(l + (g - l) * 1.45 + 8);
+            b = clamp255(l + (b - l) * 1.45 + 8);
+
+            r = Math.round(r / step) * step;
+            g = Math.round(g / step) * step;
+            b = Math.round(b / step) * step;
+
+            out[idx] = clamp255(r);
+            out[idx + 1] = clamp255(g);
+            out[idx + 2] = clamp255(b);
+            out[idx + 3] = 255;
+          }
+        }
+      }
+
+      smoothData.data.set(out);
+      x.putImageData(smoothData, 0, 0);
     } else if (preset === 'sketch' || preset === 'neon') {
       const imgData = x.getImageData(0, 0, w, h);
       const data = imgData.data;
