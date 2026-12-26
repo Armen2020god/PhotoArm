@@ -16,7 +16,6 @@ const undoBtn = document.getElementById('undoBtn');
 const undoActionBtn = document.getElementById('undoActionBtn');
 const metaTheme = document.querySelector('meta[name="theme-color"]');
 
-// === FIX #3: безопасный доступ к localStorage ===
 function safeGetTheme() {
   try { return localStorage.getItem('photoStudioTheme'); } catch (e) { return null; }
 }
@@ -27,15 +26,9 @@ function safeSetTheme(v) {
 function applyTheme(theme, save = true) {
   document.documentElement.setAttribute('data-theme', theme);
   themeIcon.textContent = theme === 'dark' ? '☀' : '☾';
-
   const bg = theme === 'dark' ? '#0c0d10' : '#f3f4f8';
   if (metaTheme) metaTheme.setAttribute('content', bg);
-
-  try {
-    tg.setHeaderColor?.(bg);
-    tg.setBackgroundColor?.(bg);
-  } catch (e) {}
-
+  try { tg.setHeaderColor?.(bg); tg.setBackgroundColor?.(bg); } catch (e) {}
   if (save) safeSetTheme(theme);
 }
 
@@ -58,7 +51,7 @@ if (tg.onEvent) {
   });
 }
 
-// === FIX #2: loading overlay ===
+// --- Loading overlay ---
 let loadingElement = null;
 function showLoading(text) {
   if (!loadingElement) {
@@ -74,10 +67,7 @@ function showLoading(text) {
   loadingElement.querySelector('.loading-text').textContent = text || 'Обработка...';
 }
 function hideLoading() {
-  if (loadingElement) {
-    loadingElement.remove();
-    loadingElement = null;
-  }
+  if (loadingElement) { loadingElement.remove(); loadingElement = null; }
 }
 
 // --- Элементы ---
@@ -94,6 +84,7 @@ const editorPanel = document.getElementById('editorPanel');
 const templateList = document.getElementById('templateList');
 const customFrameBox = document.getElementById('customFrameBox');
 const frameStatus = document.getElementById('frameStatus');
+const frameToggleBtn = document.getElementById('frameToggleBtn');
 
 const canvas = document.getElementById('resultCanvas');
 const ctx = canvas.getContext('2d');
@@ -151,18 +142,38 @@ const cropCancelBtn = document.getElementById('cropCancelBtn');
 
 // Вкладки
 const dockTabs = document.getElementById('dockTabs');
+const dockBody = document.getElementById('dockBody');
 const panels = {
   transform: document.getElementById('panel-transform'),
   effects: document.getElementById('panel-effects'),
   frame: document.getElementById('panel-frame')
 };
 
+// === ТАБЫ: toggle-логика, открытие только по выбору ===
+let activePanelName = null;
+
+function setActivePanel(name) {
+  activePanelName = name;
+  document.querySelectorAll('.dock-tab').forEach(b => {
+    b.classList.toggle('active', b.dataset.panel === name);
+  });
+  Object.keys(panels).forEach(k => {
+    panels[k].classList.toggle('hidden', k !== name);
+  });
+  dockBody.classList.toggle('hidden', !name);
+  // Пересчитать размер canvas после изменения высоты (stage-area изменился)
+  requestAnimationFrame(fitCanvasToStage);
+}
+
 dockTabs.addEventListener('click', (e) => {
   const btn = e.target.closest('.dock-tab');
   if (!btn) return;
   const name = btn.dataset.panel;
-  document.querySelectorAll('.dock-tab').forEach(b => b.classList.toggle('active', b === btn));
-  Object.keys(panels).forEach(k => panels[k].classList.toggle('hidden', k !== name));
+  if (activePanelName === name) {
+    setActivePanel(null); // повторный клик — свернуть
+  } else {
+    setActivePanel(name);
+  }
 });
 
 // --- Константы ---
@@ -190,8 +201,8 @@ let activeSnap = null;
 let renderScheduled = false;
 let cropState = null;
 
-// === FIX #1: трекаем текущий режим отдельно ===
 let currentModeValue = 'frame';
+let frameEnabled = false; // === по умолчанию белой рамки нет ===
 
 let undoStack = [];
 let sliderGestureActive = false;
@@ -207,24 +218,52 @@ const borderMaskCtx = borderMaskCanvas.getContext('2d');
 const finalCanvas = document.createElement('canvas');
 const finalCtx = finalCanvas.getContext('2d');
 
+// === Подгонка canvas под размер stage-area ===
+function fitCanvasToStage() {
+  const stage = document.querySelector('.stage-area');
+  if (!stage || !canvas.width) return;
+  const rect = stage.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+
+  const pad = 16; // 8px padding * 2
+  const availW = Math.max(1, rect.width - pad);
+  const availH = Math.max(1, rect.height - pad);
+
+  const aspect = canvas.width / canvas.height;
+  let w = availW;
+  let h = w / aspect;
+  if (h > availH) {
+    h = availH;
+    w = h * aspect;
+  }
+
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+}
+
+// ResizeObserver для stage-area
+if (window.ResizeObserver) {
+  const stage = document.querySelector('.stage-area');
+  if (stage) {
+    const ro = new ResizeObserver(() => fitCanvasToStage());
+    ro.observe(stage);
+  }
+}
+window.addEventListener('resize', fitCanvasToStage);
+
 function updateScreenMode() {
   const hasPhotos = photos.length > 0;
   uploadSection.classList.toggle('hidden', hasPhotos);
   editorPanel.classList.toggle('hidden', !hasPhotos);
   updateUndoButtonUI();
+  if (hasPhotos) requestAnimationFrame(fitCanvasToStage);
 }
 
 function createDefaultEffects() {
   return {
     preset: 'none',
-    brightness: 100,
-    contrast: 100,
-    saturation: 100,
-    hue: 0,
-    blur: 0,
-    grayscale: 0,
-    sepia: 0,
-    invert: 0
+    brightness: 100, contrast: 100, saturation: 100,
+    hue: 0, blur: 0, grayscale: 0, sepia: 0, invert: 0
   };
 }
 
@@ -232,14 +271,9 @@ function hasActiveEffects(e) {
   if (!e) return false;
   if (e.preset && e.preset !== 'none') return true;
   return (
-    e.brightness !== 100 ||
-    e.contrast !== 100 ||
-    e.saturation !== 100 ||
-    e.hue !== 0 ||
-    e.blur !== 0 ||
-    e.grayscale !== 0 ||
-    e.sepia !== 0 ||
-    e.invert !== 0
+    e.brightness !== 100 || e.contrast !== 100 || e.saturation !== 100 ||
+    e.hue !== 0 || e.blur !== 0 || e.grayscale !== 0 ||
+    e.sepia !== 0 || e.invert !== 0
   );
 }
 
@@ -411,10 +445,7 @@ function rebuildPhotoRender(p) {
   if (!p || !p.img) return;
   const e = p.effects || createDefaultEffects();
 
-  if (!hasActiveEffects(e)) {
-    p.renderImg = p.img;
-    return;
-  }
+  if (!hasActiveEffects(e)) { p.renderImg = p.img; return; }
 
   const srcW = p.img.width || p.img.naturalWidth || 800;
   const srcH = p.img.height || p.img.naturalHeight || 800;
@@ -459,9 +490,7 @@ function rebuildPhotoRender(p) {
         bctx.filter = 'blur(14px) brightness(1.08) saturate(1.15)';
         bctx.drawImage(c, 0, 0, w, h);
         bctx.filter = 'none';
-      } catch (err) {
-        bctx.drawImage(c, 0, 0, w, h);
-      }
+      } catch (err) { bctx.drawImage(c, 0, 0, w, h); }
       x.save();
       x.globalCompositeOperation = 'screen';
       x.globalAlpha = 0.48;
@@ -490,9 +519,7 @@ function rebuildPhotoRender(p) {
         sctx.imageSmoothingEnabled = true;
         sctx.drawImage(smallC, 0, 0, w, h);
         sctx.filter = 'none';
-      } catch (err) {
-        sctx.drawImage(smallC, 0, 0, w, h);
-      }
+      } catch (err) { sctx.drawImage(smallC, 0, 0, w, h); }
       const smoothData = sctx.getImageData(0, 0, w, h);
       const sData = smoothData.data;
       const gray = new Float32Array(w * h);
@@ -692,25 +719,16 @@ function rebuildPhotoRender(p) {
 }
 
 // --- Undo ---
-function cloneEffects(e) {
-  return e ? { ...e } : createDefaultEffects();
-}
+function cloneEffects(e) { return e ? { ...e } : createDefaultEffects(); }
+function clonePhoto(p) { return { ...p, effects: cloneEffects(p.effects) }; }
 
-function clonePhoto(p) {
-  return { ...p, effects: cloneEffects(p.effects) };
-}
-
-// === FIX #1: используем треканое значение ===
 function captureSnapshot() {
   return {
     photos: photos.map(clonePhoto),
-    selectedIndex,
-    currentTemplate,
-    currentBg,
+    selectedIndex, currentTemplate, currentBg,
     mode: currentModeValue,
-    customFrameImg,
-    customFrameHole,
-    customBgImg
+    frameEnabled,
+    customFrameImg, customFrameHole, customBgImg
   };
 }
 
@@ -721,10 +739,7 @@ function pushUndoSnapshot() {
 }
 
 function beginSliderGestureUndo() {
-  if (!sliderGestureActive) {
-    pushUndoSnapshot();
-    sliderGestureActive = true;
-  }
+  if (!sliderGestureActive) { pushUndoSnapshot(); sliderGestureActive = true; }
   clearTimeout(sliderGestureTimer);
   sliderGestureTimer = setTimeout(() => { sliderGestureActive = false; }, 500);
 }
@@ -743,11 +758,11 @@ function undoLastAction() {
   selectedIndex = snap.selectedIndex;
   currentTemplate = snap.currentTemplate;
   currentBg = snap.currentBg;
+  frameEnabled = !!snap.frameEnabled;
   customFrameImg = snap.customFrameImg;
   customFrameHole = snap.customFrameHole;
   customBgImg = snap.customBgImg;
 
-  // === FIX #1: восстанавливаем треканый режим тоже ===
   currentModeValue = snap.mode;
   const modeRadio = document.querySelector(`input[name="mode"][value="${snap.mode}"]`);
   if (modeRadio) modeRadio.checked = true;
@@ -764,6 +779,8 @@ function undoLastAction() {
   bgStatus.textContent = customBgImg
     ? 'Выбран свой фон'
     : (currentBg === 'default' ? 'Фон берётся из выбранного шаблона' : 'Выбран готовый фон');
+
+  updateFrameToggleUI();
 
   swapMode = false;
   swapFirstIndex = null;
@@ -819,15 +836,10 @@ async function loadPhotosFromFiles(files, append = false) {
         baseW: 200, x: 0, y: 0, w: 0, h: 0,
         effects: createDefaultEffects()
       });
-    } catch (err) {
-      console.warn("Ошибка загрузки", err);
-    }
+    } catch (err) { console.warn("Ошибка загрузки", err); }
   }
 
-  if (!loaded.length) {
-    statusMsg.textContent = "Не удалось загрузить фото.";
-    return;
-  }
+  if (!loaded.length) { statusMsg.textContent = "Не удалось загрузить фото."; return; }
 
   if (photos.length) pushUndoSnapshot();
 
@@ -917,7 +929,6 @@ function autoArrangePhotos() {
 // --- Миниатюры ---
 function updateThumbsUI() {
   previewThumbs.innerHTML = '';
-
   photos.forEach((p, idx) => {
     const wrap = document.createElement('div');
     wrap.className = 'thumb-item';
@@ -934,10 +945,7 @@ function updateThumbsUI() {
     del.className = 'thumb-del';
     del.type = 'button';
     del.textContent = '✕';
-    del.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      removePhoto(idx);
-    });
+    del.addEventListener('click', (ev) => { ev.stopPropagation(); removePhoto(idx); });
 
     wrap.appendChild(img);
     wrap.appendChild(del);
@@ -957,7 +965,6 @@ function updateThumbsUI() {
 function removePhoto(idx) {
   pushUndoSnapshot();
   photos.splice(idx, 1);
-
   if (!photos.length) {
     canvas.width = 0; canvas.height = 0;
     overlayCanvas.width = 0; overlayCanvas.height = 0;
@@ -965,21 +972,17 @@ function removePhoto(idx) {
     updateScreenMode();
     return;
   }
-
   if (selectedIndex >= photos.length) selectedIndex = photos.length - 1;
   if (selectedIndex < 0) selectedIndex = 0;
   swapFirstIndex = null;
-
   updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
 }
 
-// === FIX #1: change-обработчик с треканым режимом ===
+// --- Формат ---
 document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', () => {
-    // ВАЖНО: pushUndoSnapshot вызывается ДО обновления currentModeValue,
-    // поэтому в снапшот попадает СТАРЫЙ режим (согласованно со старыми позициями).
     pushUndoSnapshot();
     currentModeValue = getCurrentModeValue();
     autoArrangePhotos();
@@ -996,13 +999,10 @@ templateList.addEventListener('click', (e) => {
   const btn = e.target.closest('.tpl-btn');
   if (!btn) return;
   if (btn.dataset.tpl === currentTemplate) return;
-
   pushUndoSnapshot();
-
   document.querySelectorAll('.tpl-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   currentTemplate = btn.dataset.tpl;
-
   customFrameBox.classList.toggle('hidden', currentTemplate !== 'custom');
   renderAll();
 });
@@ -1011,7 +1011,6 @@ frameInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   pushUndoSnapshot();
-
   customFrameImg = await loadImageFromFile(file);
   customFrameHole = detectTransparentHole(customFrameImg);
   frameStatus.textContent = `Загружена: ${file.name} (${customFrameImg.width}×${customFrameImg.height})`;
@@ -1022,17 +1021,13 @@ bgList.addEventListener('click', (e) => {
   const btn = e.target.closest('.bg-btn');
   if (!btn) return;
   if (btn.dataset.bg === currentBg && currentBg !== 'custom') return;
-
   pushUndoSnapshot();
-
   document.querySelectorAll('.bg-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   currentBg = btn.dataset.bg;
-
   if (currentBg !== 'custom') {
     bgStatus.textContent = currentBg === 'default'
-      ? 'Фон берётся из выбранного шаблона'
-      : 'Выбран готовый фон';
+      ? 'Фон берётся из выбранного шаблона' : 'Выбран готовый фон';
   }
   renderAll();
 });
@@ -1041,22 +1036,33 @@ bgInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   pushUndoSnapshot();
-
   customBgImg = await loadImageFromFile(file);
   currentBg = 'custom';
-
   document.querySelectorAll('.bg-btn').forEach(b => b.classList.remove('active'));
   bgStatus.textContent = `Свой фон: ${file.name} (${customBgImg.width}×${customBgImg.height})`;
   renderAll();
 });
 
+// === Рамка: toggle-кнопка ===
+function updateFrameToggleUI() {
+  if (!frameToggleBtn) return;
+  frameToggleBtn.classList.toggle('active', frameEnabled);
+  frameToggleBtn.textContent = frameEnabled ? '✓ Рамка включена' : 'Добавить рамку';
+}
+
+if (frameToggleBtn) {
+  frameToggleBtn.addEventListener('click', () => {
+    pushUndoSnapshot();
+    frameEnabled = !frameEnabled;
+    updateFrameToggleUI();
+    renderAll();
+  });
+  updateFrameToggleUI();
+}
+
 // --- Редактор ---
 function updatePhotoEditorUI() {
-  if (!photos.length) {
-    photoEditor.classList.add('hidden');
-    return;
-  }
-
+  if (!photos.length) { photoEditor.classList.add('hidden'); return; }
   photoEditor.classList.remove('hidden');
   const p = photos[selectedIndex];
   if (!p.effects) p.effects = createDefaultEffects();
@@ -1080,22 +1086,16 @@ function updatePhotoEditorUI() {
     b.classList.toggle('active', b.dataset.effect === (e.preset || 'none'));
   });
 
-  effBrightness.value = e.brightness;
-  effBrightnessVal.textContent = `${e.brightness}%`;
-  effContrast.value = e.contrast;
-  effContrastVal.textContent = `${e.contrast}%`;
-  effSaturation.value = e.saturation;
-  effSaturationVal.textContent = `${e.saturation}%`;
-  effHue.value = e.hue;
-  effHueVal.textContent = `${e.hue}°`;
-  effBlur.value = e.blur;
-  effBlurVal.textContent = `${e.blur}px`;
+  effBrightness.value = e.brightness; effBrightnessVal.textContent = `${e.brightness}%`;
+  effContrast.value = e.contrast; effContrastVal.textContent = `${e.contrast}%`;
+  effSaturation.value = e.saturation; effSaturationVal.textContent = `${e.saturation}%`;
+  effHue.value = e.hue; effHueVal.textContent = `${e.hue}°`;
+  effBlur.value = e.blur; effBlurVal.textContent = `${e.blur}px`;
 
   layerUpBtn.disabled = selectedIndex === photos.length - 1;
   layerDownBtn.disabled = selectedIndex === 0;
 }
 
-// === FIX #2: async + debounce + loading для тяжёлых пресетов ===
 function scheduleEffectRebuildAndRender() {
   const p = photos[selectedIndex];
   if (!p) return;
@@ -1107,17 +1107,12 @@ function scheduleEffectRebuildAndRender() {
     showLoading('Обработка...');
     clearTimeout(effectRebuildTimer);
     effectRebuildTimer = setTimeout(() => {
-      if (!photos.includes(p)) {
-        hideLoading();
-        return;
-      }
+      if (!photos.includes(p)) { hideLoading(); return; }
       try {
         rebuildPhotoRender(p);
         updateThumbsUI();
         scheduleRender();
-      } finally {
-        hideLoading();
-      }
+      } finally { hideLoading(); }
     }, 100);
   } else {
     rebuildPhotoRender(p);
@@ -1136,64 +1131,29 @@ effectPresets.addEventListener('click', (e) => {
 
   pushUndoSnapshot();
   p.effects.preset = btn.dataset.effect;
-
   document.querySelectorAll('.effect-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-
   scheduleEffectRebuildAndRender();
 });
 
-effBrightness.addEventListener('input', () => {
-  const p = photos[selectedIndex];
-  if (!p) return;
-  if (!p.effects) p.effects = createDefaultEffects();
-  beginSliderGestureUndo();
-  p.effects.brightness = Number(effBrightness.value);
-  effBrightnessVal.textContent = `${p.effects.brightness}%`;
-  scheduleEffectRebuildAndRender();
-});
+function bindEffectSlider(el, prop, fmt) {
+  el.addEventListener('input', () => {
+    const p = photos[selectedIndex];
+    if (!p) return;
+    if (!p.effects) p.effects = createDefaultEffects();
+    beginSliderGestureUndo();
+    p.effects[prop] = Number(el.value);
+    fmt(p.effects[prop]);
+    scheduleEffectRebuildAndRender();
+  });
+}
 
-effContrast.addEventListener('input', () => {
-  const p = photos[selectedIndex];
-  if (!p) return;
-  if (!p.effects) p.effects = createDefaultEffects();
-  beginSliderGestureUndo();
-  p.effects.contrast = Number(effContrast.value);
-  effContrastVal.textContent = `${p.effects.contrast}%`;
-  scheduleEffectRebuildAndRender();
-});
+bindEffectSlider(effBrightness, 'brightness', v => effBrightnessVal.textContent = `${v}%`);
+bindEffectSlider(effContrast, 'contrast', v => effContrastVal.textContent = `${v}%`);
+bindEffectSlider(effSaturation, 'saturation', v => effSaturationVal.textContent = `${v}%`);
+bindEffectSlider(effHue, 'hue', v => effHueVal.textContent = `${v}°`);
+bindEffectSlider(effBlur, 'blur', v => effBlurVal.textContent = `${v}px`);
 
-effSaturation.addEventListener('input', () => {
-  const p = photos[selectedIndex];
-  if (!p) return;
-  if (!p.effects) p.effects = createDefaultEffects();
-  beginSliderGestureUndo();
-  p.effects.saturation = Number(effSaturation.value);
-  effSaturationVal.textContent = `${p.effects.saturation}%`;
-  scheduleEffectRebuildAndRender();
-});
-
-effHue.addEventListener('input', () => {
-  const p = photos[selectedIndex];
-  if (!p) return;
-  if (!p.effects) p.effects = createDefaultEffects();
-  beginSliderGestureUndo();
-  p.effects.hue = Number(effHue.value);
-  effHueVal.textContent = `${p.effects.hue}°`;
-  scheduleEffectRebuildAndRender();
-});
-
-effBlur.addEventListener('input', () => {
-  const p = photos[selectedIndex];
-  if (!p) return;
-  if (!p.effects) p.effects = createDefaultEffects();
-  beginSliderGestureUndo();
-  p.effects.blur = Number(effBlur.value);
-  effBlurVal.textContent = `${p.effects.blur}px`;
-  scheduleEffectRebuildAndRender();
-});
-
-// === FIX #2: applyEffectsAllBtn с loading ===
 applyEffectsAllBtn.addEventListener('click', () => {
   const src = photos[selectedIndex];
   if (!src) return;
@@ -1201,8 +1161,8 @@ applyEffectsAllBtn.addEventListener('click', () => {
   if (applyEffectsAllBtn.disabled) return;
 
   pushUndoSnapshot();
-
   const isHeavy = HEAVY_PRESETS.has(src.effects.preset);
+
   const applyAll = () => {
     photos.forEach(p => {
       p.effects = { ...src.effects };
@@ -1231,19 +1191,15 @@ applyEffectsAllBtn.addEventListener('click', () => {
 function applyPhotoScale(idx, newScale) {
   const p = photos[idx];
   if (!p) return;
-
   const clamped = Math.max(0.3, Math.min(2.5, newScale));
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h / 2;
-
   p.scale = clamped;
   if (!p.baseW) p.baseW = p.w;
   p.w = p.baseW * clamped;
   p.h = p.w / p.aspect;
-
   p.x = cx - p.w / 2;
   p.y = cy - p.h / 2;
-
   sizeValue.textContent = `${Math.round(clamped * 100)}%`;
   scheduleRender();
 }
@@ -1276,10 +1232,8 @@ sizePlusBtn.addEventListener('click', () => {
 function applyPhotoOpacity(idx, newOpacity) {
   const p = photos[idx];
   if (!p) return;
-
   const clamped = Math.max(0.1, Math.min(1.0, newOpacity));
   p.opacity = clamped;
-
   opacityValue.textContent = `${Math.round(clamped * 100)}%`;
   scheduleRender();
 }
@@ -1312,11 +1266,9 @@ opacityPlusBtn.addEventListener('click', () => {
 function applyPhotoRotation(idx, deg) {
   const p = photos[idx];
   if (!p) return;
-
   let clamped = Number(deg) || 0;
   clamped = ((clamped % 360) + 360) % 360;
   p.rotation = clamped;
-
   rotationSlider.value = Math.round(clamped);
   rotationValue.textContent = `${Math.round(clamped)}°`;
   scheduleRender();
@@ -1346,22 +1298,18 @@ rotPlusBtn.addEventListener('click', () => {
 resetPhotoBtn.addEventListener('click', () => {
   const p = photos[selectedIndex];
   if (!p) return;
-
   pushUndoSnapshot();
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h / 2;
-
   p.scale = 1.0;
   p.opacity = 1.0;
   p.rotation = 0;
   p.effects = createDefaultEffects();
   rebuildPhotoRender(p);
-
   p.w = p.baseW;
   p.h = p.w / p.aspect;
   p.x = cx - p.w / 2;
   p.y = cy - p.h / 2;
-
   updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
@@ -1428,7 +1376,6 @@ function handleSwapClick(idx) {
     drawOverlay();
     return;
   }
-
   if (swapFirstIndex === idx) {
     swapFirstIndex = null;
     updateSwapButtonUI();
@@ -1436,21 +1383,16 @@ function handleSwapClick(idx) {
     drawOverlay();
     return;
   }
-
   pushUndoSnapshot();
   const a = photos[swapFirstIndex];
   const b = photos[idx];
-
   const ax = a.x, ay = a.y;
   const bx = b.x, by = b.y;
-
   a.x = bx; a.y = by;
   b.x = ax; b.y = ay;
-
   selectedIndex = idx;
   swapMode = false;
   swapFirstIndex = null;
-
   updateSwapButtonUI();
   updateThumbsUI();
   updatePhotoEditorUI();
@@ -1466,7 +1408,6 @@ cropModeBtn.addEventListener('click', () => {
 
 function openCropModal(photo) {
   cropModal.classList.remove('hidden');
-
   const SIZE = 800;
   cropCanvas.width = SIZE;
   cropCanvas.height = SIZE;
@@ -1484,7 +1425,6 @@ function openCropModal(photo) {
   const scale = Math.min((SIZE - PAD * 2) / rw, (SIZE - PAD * 2) / rh, 1.5);
   const dispW = rw * scale;
   const dispH = rh * scale;
-
   const ox = (SIZE - dispW) / 2;
   const oy = (SIZE - dispH) / 2;
 
@@ -1493,7 +1433,6 @@ function openCropModal(photo) {
     box: { x: ox, y: oy, w: dispW, h: dispH },
     drag: null
   };
-
   drawCropScene();
 }
 
@@ -1548,7 +1487,6 @@ function drawCropScene() {
     [box.x, box.y], [box.x + box.w, box.y],
     [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]
   ];
-
   corners.forEach(([cx, cy]) => {
     cropCtx.beginPath();
     cropCtx.arc(cx, cy, hs, 0, Math.PI * 2);
@@ -1572,21 +1510,18 @@ function startCropDrag(clientX, clientY) {
   const pt = getCropPoint(clientX, clientY);
   const b = cropState.box;
   const handleR = 38;
-
   const corners = [
     { name: 'tl', x: b.x, y: b.y },
     { name: 'tr', x: b.x + b.w, y: b.y },
     { name: 'bl', x: b.x, y: b.y + b.h },
     { name: 'br', x: b.x + b.w, y: b.y + b.h }
   ];
-
   for (const c of corners) {
     if (Math.hypot(pt.x - c.x, pt.y - c.y) <= handleR) {
       cropState.drag = { mode: c.name, startPt: pt, startBox: { ...b } };
       return;
     }
   }
-
   if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
     cropState.drag = { mode: 'move', startPt: pt, startBox: { ...b } };
   }
@@ -1595,17 +1530,14 @@ function startCropDrag(clientX, clientY) {
 function moveCropDrag(clientX, clientY, event) {
   if (!cropState || !cropState.drag) return;
   if (event && event.cancelable) event.preventDefault();
-
   const pt = getCropPoint(clientX, clientY);
   const d = cropState.drag;
   const sb = d.startBox;
   const dx = pt.x - d.startPt.x;
   const dy = pt.y - d.startPt.y;
-
   const minX = cropState.ox, minY = cropState.oy;
   const maxX = cropState.ox + cropState.dispW;
   const maxY = cropState.oy + cropState.dispH;
-
   const MIN_SIZE = 60;
   let b = { ...sb };
 
@@ -1620,7 +1552,6 @@ function moveCropDrag(clientX, clientY, event) {
     if (d.mode.includes('b')) bottom = Math.min(maxY, Math.max(top + MIN_SIZE, sb.y + sb.h + dy));
     b = { x: left, y: top, w: right - left, h: bottom - top };
   }
-
   cropState.box = b;
   drawCropScene();
 }
@@ -1645,7 +1576,6 @@ cropCanvas.addEventListener('touchmove', (e) => {
 
 cropCanvas.addEventListener('touchend', endCropDrag);
 cropCanvas.addEventListener('touchcancel', endCropDrag);
-
 cropCanvas.addEventListener('mousedown', (e) => startCropDrag(e.clientX, e.clientY));
 window.addEventListener('mousemove', (e) => {
   if (!cropState || !cropState.drag) return;
@@ -1678,7 +1608,6 @@ cropApplyBtn.addEventListener('click', () => {
 
   const outW = Math.max(10, Math.round(box.w / scale));
   const outH = Math.max(10, Math.round(box.h / scale));
-
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outW;
   outCanvas.height = outH;
@@ -1740,13 +1669,19 @@ function renderAll() {
     drawCustomScene(ctx, STAGE_W, STAGE_H);
   } else {
     drawTemplateBackground(ctx, STAGE_W, STAGE_H);
-    const pad = getTemplatePad(currentTemplate);
-    drawAdaptiveBacking(ctx, STAGE_W, STAGE_H, 1, 0, 0, pad);
+
+    // === Рамка рисуется только если frameEnabled ===
+    if (frameEnabled) {
+      const pad = getTemplatePad(currentTemplate);
+      drawAdaptiveBacking(ctx, STAGE_W, STAGE_H, 1, 0, 0, pad);
+    }
+
     photos.forEach((p) => drawPhotoItem(ctx, p));
     drawTemplateForeground(ctx, STAGE_W, STAGE_H);
   }
 
   drawOverlay();
+  fitCanvasToStage();
 }
 
 function drawPresetBackground(c, W, H, bgId) {
@@ -1979,7 +1914,6 @@ function drawFilmPerforation(c, W, H) {
 
 function drawCustomScene(c, W, H) {
   if (!customFrameImg) return;
-
   const scale = Math.min(W / customFrameImg.width, H / customFrameImg.height);
   const fw = Math.round(customFrameImg.width * scale);
   const fh = Math.round(customFrameImg.height * scale);
@@ -2028,41 +1962,18 @@ function drawCustomScene(c, W, H) {
   c.restore();
 }
 
+// === OVERLAY: убрана синяя рамка выделения и бейджи с номерами ===
 function drawOverlay() {
   octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
   if (!photos.length) return;
 
   photos.forEach((p, idx) => {
-    const aabb = getRotatedAABB(p);
-    const badgeR = 15;
-    octx.save();
-    octx.beginPath();
-    octx.arc(aabb.minX + badgeR + 6, aabb.minY + badgeR + 6, badgeR, 0, Math.PI * 2);
-    octx.fillStyle = 'rgba(0,0,0,0.62)';
-    octx.fill();
-    octx.fillStyle = '#fff';
-    octx.font = '700 16px sans-serif';
-    octx.textAlign = 'center';
-    octx.textBaseline = 'middle';
-    octx.fillText(String(idx + 1), aabb.minX + badgeR + 6, aabb.minY + badgeR + 7);
-    octx.restore();
-
-    const cx = p.x + p.w / 2;
-    const cy = p.y + p.h / 2;
-    const rad = ((p.rotation || 0) * Math.PI) / 180;
-
-    if (idx === selectedIndex) {
-      octx.save();
-      octx.translate(cx, cy);
-      octx.rotate(rad);
-      roundRectPath(octx, -p.w / 2, -p.h / 2, p.w, p.h, 14);
-      octx.lineWidth = 5;
-      octx.strokeStyle = swapMode ? '#22c55e' : '#2ea6ff';
-      octx.stroke();
-      octx.restore();
-    }
-
+    // Пунктирная зелёная рамка — только для выбранного первого фото в режиме «Местами»
     if (swapFirstIndex === idx) {
+      const cx = p.x + p.w / 2;
+      const cy = p.y + p.h / 2;
+      const rad = ((p.rotation || 0) * Math.PI) / 180;
+
       octx.save();
       octx.translate(cx, cy);
       octx.rotate(rad);
@@ -2075,6 +1986,7 @@ function drawOverlay() {
     }
   });
 
+  // Линии прилипания (snap) — при перетаскивании
   if (activeSnap) {
     octx.save();
     octx.strokeStyle = '#22c55e';
@@ -2241,7 +2153,6 @@ overlayCanvas.addEventListener('touchmove', (e) => {
 
 overlayCanvas.addEventListener('touchend', endDrag);
 overlayCanvas.addEventListener('touchcancel', endDrag);
-
 overlayCanvas.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY));
 window.addEventListener('mousemove', (e) => {
   if (!dragState) return;
@@ -2277,7 +2188,7 @@ function renderFinalCenteredCanvas() {
   }
 
   const bbox = computeBBox();
-  const pad = getTemplatePad(currentTemplate);
+  const pad = frameEnabled ? getTemplatePad(currentTemplate) : 0;
   const bboxW = Math.max(1, bbox.maxX - bbox.minX);
   const bboxH = Math.max(1, bbox.maxY - bbox.minY);
 
@@ -2300,7 +2211,9 @@ function renderFinalCenteredCanvas() {
   const tx = (-bbox.minX + pad) * outScale;
   const ty = (-bbox.minY + pad) * outScale;
 
-  drawAdaptiveBacking(finalCtx, cw, ch, outScale, tx, ty, pad);
+  if (frameEnabled) {
+    drawAdaptiveBacking(finalCtx, cw, ch, outScale, tx, ty, pad);
+  }
 
   finalCtx.save();
   finalCtx.setTransform(outScale, 0, 0, outScale, tx, ty);
