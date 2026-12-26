@@ -25,7 +25,7 @@
       </div>
     </header>
 
-    <!-- Экран загрузки (виден, пока нет фото) -->
+    <!-- Экран загрузки -->
     <section id="uploadSection" class="upload-screen">
       <label class="upload-drop">
         <input type="file" id="fileInput" accept="image/*" multiple>
@@ -35,9 +35,9 @@
       </label>
     </section>
 
-    <!-- Рабочая область редактора (почти на весь экран) -->
+    <!-- Рабочая область -->
     <main id="editorPanel" class="editor-workspace hidden">
-      <!-- Предпросмотр -->
+      <!-- ПРЕДПРОСМОТР НА ВЕСЬ ЭКРАН -->
       <div class="stage-area">
         <div class="canvas-stack" id="canvasStack">
           <canvas id="resultCanvas"></canvas>
@@ -45,7 +45,7 @@
         </div>
       </div>
 
-      <!-- Управление под фото -->
+      <!-- КОМПАКТНОЕ МЕНЮ ВНИЗУ -->
       <div class="control-dock">
         <!-- Миниатюры + добавить -->
         <div class="thumb-bar">
@@ -56,18 +56,18 @@
           </label>
         </div>
 
-        <!-- 3 подпункта -->
+        <!-- Табы: одна строка -->
         <div class="dock-tabs" id="dockTabs">
-          <button class="dock-tab active" data-panel="transform" type="button">✏️ Правка</button>
+          <button class="dock-tab" data-panel="transform" type="button">✏️ Правка</button>
           <button class="dock-tab" data-panel="effects" type="button">✨ Эффекты</button>
           <button class="dock-tab" data-panel="frame" type="button">🖼 Рамка и фон</button>
         </div>
 
-        <!-- Содержимое вкладок -->
-        <div class="dock-body">
+        <!-- Содержимое панелей (открывается только при выборе таба) -->
+        <div class="dock-body hidden" id="dockBody">
 
           <!-- ПАНЕЛЬ 1: ПРАВКА -->
-          <div id="panel-transform" class="dock-panel">
+          <div id="panel-transform" class="dock-panel hidden">
             <div id="photoEditor" class="photo-editor">
               <div class="selected-bar">
                 <span id="selectedLabel" class="selected-label">Фото №1 из 1</span>
@@ -176,8 +176,13 @@
             <button id="applyEffectsAllBtn" class="action-btn wide" type="button">✨ Применить ко всем фото</button>
           </div>
 
-          <!-- ПАНЕЛЬ 3: РАМКА И ФОН (единый подпункт) -->
+          <!-- ПАНЕЛЬ 3: РАМКА И ФОН -->
           <div id="panel-frame" class="dock-panel hidden">
+            <div class="sub-block">
+              <div class="sub-label">Рамка вокруг фото</div>
+              <button id="frameToggleBtn" class="action-btn wide" type="button">Добавить рамку</button>
+            </div>
+
             <div class="sub-block">
               <div class="sub-label">Формат</div>
               <div class="segment">
@@ -193,7 +198,7 @@
             </div>
 
             <div class="sub-block">
-              <div class="sub-label">Шаблон рамки</div>
+              <div class="sub-label">Стиль рамки</div>
               <div class="templates" id="templateList">
                 <button class="tpl-btn active" data-tpl="polaroid" type="button">Polaroid</button>
                 <button class="tpl-btn" data-tpl="gold" type="button">Gold</button>
