@@ -197,6 +197,12 @@ function getLuma(r, g, b) {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
+function smoothstep(edge0, edge1, x) {
+  let t = (x - edge0) / (edge1 - edge0);
+  t = t < 0 ? 0 : (t > 1 ? 1 : t);
+  return t * t * (3 - 2 * t);
+}
+
 function applyVignetteToCtx(x, w, h, strength = 0.55) {
   const grad = x.createRadialGradient(
     w / 2, h / 2, Math.min(w, h) * 0.32,
@@ -217,6 +223,192 @@ function applyScanlinesToCtx(x, w, h, alpha = 0.18, step = 4) {
     x.fillRect(0, y, w, Math.max(1, Math.floor(step / 2)));
   }
   x.restore();
+}
+
+// --- Аниме-эффект высокого качества ---
+function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
+  // 1. Подготовка мягкой базы (убираем фотошум через downscale/upscale)
+  const workC = document.createElement('canvas');
+  workC.width = w;
+  workC.height = h;
+  const wctx = workC.getContext('2d', { willReadFrequently: true });
+
+  const dsW = Math.max(1, Math.round(w / 2));
+  const dsH = Math.max(1, Math.round(h / 2));
+  const tmpC = document.createElement('canvas');
+  tmpC.width = dsW;
+  tmpC.height = dsH;
+  const tctx = tmpC.getContext('2d');
+  tctx.imageSmoothingEnabled = true;
+  tctx.imageSmoothingQuality = 'high';
+  tctx.drawImage(srcCanvas, 0, 0, dsW, dsH);
+
+  wctx.imageSmoothingEnabled = true;
+  wctx.imageSmoothingQuality = 'high';
+  wctx.drawImage(tmpC, 0, 0, dsW, dsH, 0, 0, w, h);
+
+  const imgData = wctx.getImageData(0, 0, w, h);
+  let buf = imgData.data;
+
+  // 2. Двухпроходный билатеральный фильтр (сглаживание с сохранением границ)
+  function bilateralPass(src, width, height, colorSigma) {
+    const out = new Uint8ClampedArray(src.length);
+    const inv2cs2 = 1 / (2 * colorSigma * colorSigma);
+    for (let y = 0; y < height; y++) {
+      for (let gx = 0; gx < width; gx++) {
+        const i = (y * width + gx) * 4;
+        const r0 = src[i], g0 = src[i + 1], b0 = src[i + 2];
+        let sr = 0, sg = 0, sb = 0, sw = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = gx + dx;
+            if (nx < 0 || nx >= width) continue;
+            const j = (ny * width + nx) * 4;
+            const dr = src[j] - r0;
+            const dg = src[j + 1] - g0;
+            const db = src[j + 2] - b0;
+            const dist2 = dr * dr + dg * dg + db * db;
+            const wgt = 1 / (1 + dist2 * inv2cs2);
+            sr += src[j] * wgt;
+            sg += src[j + 1] * wgt;
+            sb += src[j + 2] * wgt;
+            sw += wgt;
+          }
+        }
+        out[i] = sr / sw;
+        out[i + 1] = sg / sw;
+        out[i + 2] = sb / sw;
+        out[i + 3] = 255;
+      }
+    }
+    return out;
+  }
+
+  buf = bilateralPass(buf, w, h, 42);
+  buf = bilateralPass(buf, w, h, 34);
+
+  // 3. Считаем яркость и контуры (Sobel по слегка размытой яркости)
+  const gray = new Float32Array(w * h);
+  for (let i = 0, k = 0; i < buf.length; i += 4, k++) {
+    gray[k] = 0.299 * buf[i] + 0.587 * buf[i + 1] + 0.114 * buf[i + 2];
+  }
+
+  // 3x3 box blur по серому для чистых линий
+  const grayS = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let gx = 0; gx < w; gx++) {
+      let sum = 0, cnt = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = gx + dx;
+          if (nx < 0 || nx >= w) continue;
+          sum += gray[ny * w + nx];
+          cnt++;
+        }
+      }
+      grayS[y * w + gx] = sum / cnt;
+    }
+  }
+
+  const at = (gx, gy) => {
+    if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
+    return grayS[gy * w + gx];
+  };
+
+  // 4. Аниме-цвет + cel-shading + чернильный контур
+  const out = new Uint8ClampedArray(buf.length);
+
+  for (let y = 0; y < h; y++) {
+    for (let gx = 0; gx < w; gx++) {
+      const idx = (y * w + gx) * 4;
+      let r = buf[idx];
+      let g = buf[idx + 1];
+      let b = buf[idx + 2];
+
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      const t = l / 255;
+
+      // Мягкая cel-постеризация по яркости (18 уровней, смешиваем с плавной)
+      const lq = Math.round(t * 18) / 18 * 255;
+      const l2 = l * 0.42 + lq * 0.58;
+
+      // Насыщенность и аниме-палитра
+      r = l2 + (r - l) * 1.38 + 8;
+      g = l2 + (g - l) * 1.34 + 5;
+      b = l2 + (b - l) * 1.28 + 10;
+
+      // Тёплые блики/кожа и прохладные сиреневые тени
+      if (t > 0.55) {
+        const k = (t - 0.55) * 1.8;
+        r += 12 * k;
+        g += 5 * k;
+        b -= 3 * k;
+      } else if (t < 0.35) {
+        const k = (0.35 - t) * 1.6;
+        r -= 4 * k;
+        g += 2 * k;
+        b += 14 * k;
+      }
+
+      // Приподнятые чёрные (аниме-кадр без «грязи»)
+      r = r * 0.93 + 10;
+      g = g * 0.93 + 9;
+      b = b * 0.94 + 12;
+
+      // Контур Собеля
+      const tl = at(gx - 1, y - 1);
+      const tc = at(gx, y - 1);
+      const tr = at(gx + 1, y - 1);
+      const ml = at(gx - 1, y);
+      const mr = at(gx + 1, y);
+      const bl = at(gx - 1, y + 1);
+      const bc = at(gx, y + 1);
+      const br = at(gx + 1, y + 1);
+
+      const gxv = -tl - 2 * ml - bl + tr + 2 * mr + br;
+      const gyv = -tl - 2 * tc - tr + bl + 2 * bc + br;
+      const mag = Math.sqrt(gxv * gxv + gyv * gyv);
+
+      // Тонкие чёткие линии только по значимым границам
+      const edge = smoothstep(30, 92, mag) * 0.86;
+
+      const inkR = 24, inkG = 18, inkB = 36;
+      r = r * (1 - edge) + inkR * edge;
+      g = g * (1 - edge) + inkG * edge;
+      b = b * (1 - edge) + inkB * edge;
+
+      out[idx] = clamp255(r);
+      out[idx + 1] = clamp255(g);
+      out[idx + 2] = clamp255(b);
+      out[idx + 3] = 255;
+    }
+  }
+
+  imgData.data.set(out);
+  targetCtx.putImageData(imgData, 0, 0);
+
+  // 5. Мягкое свечение (bloom) для рисованного вида
+  try {
+    const bloomC = document.createElement('canvas');
+    bloomC.width = w;
+    bloomC.height = h;
+    const bctx = bloomC.getContext('2d');
+    bctx.drawImage(srcCanvas, 0, 0, w, h);
+    bctx.globalCompositeOperation = 'source-over';
+    bctx.filter = 'blur(14px) brightness(1.18) saturate(1.15)';
+    bctx.drawImage(srcCanvas, 0, 0, w, h);
+    bctx.filter = 'none';
+
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = 'screen';
+    targetCtx.globalAlpha = 0.20;
+    targetCtx.drawImage(bloomC, 0, 0, w, h);
+    targetCtx.restore();
+  } catch (e) {}
 }
 
 function rebuildPhotoRender(p) {
@@ -250,7 +442,9 @@ function rebuildPhotoRender(p) {
   const preset = e.preset || 'none';
 
   if (preset !== 'none') {
-    if (preset === 'pixelate') {
+    if (preset === 'anime') {
+      applyAnimeEffect(x, c, w, h);
+    } else if (preset === 'pixelate') {
       const block = Math.max(6, Math.floor(Math.min(w, h) / 70));
       const sw = Math.max(1, Math.floor(w / block));
       const sh = Math.max(1, Math.floor(h / block));
@@ -292,7 +486,6 @@ function rebuildPhotoRender(p) {
       x.fillRect(0, 0, w, h);
       x.restore();
     } else if (preset === 'cartoon') {
-      // Мультяшный эффект: сглаживание + постеризация цветов + контуры Собеля
       const smoothC = document.createElement('canvas');
       smoothC.width = w;
       smoothC.height = h;
@@ -351,7 +544,6 @@ function rebuildPhotoRender(p) {
           const mag = Math.sqrt(gxv * gxv + gyv * gyv);
 
           if (mag > 55) {
-            // Тёмный мультяшный контур
             out[idx] = 20;
             out[idx + 1] = 18;
             out[idx + 2] = 26;
@@ -2445,144 +2637,4 @@ function showSaveModal(dataUrl) {
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ chatId: chatId, image: dataUrl })
         });
-        const json = await res.json();
-
-        if (json.status === "ok") {
-          modalStatus.textContent = "Отправлено в чат бота. Закрываю...";
-          saveGalleryBtn.textContent = "Отправлено ✓";
-          setTimeout(() => tg.close(), 900);
-          return;
-        } else {
-          modalStatus.textContent = "Ошибка: " + (json.message || "неизвестно");
-        }
-      } catch (err) {
-        modalStatus.textContent = "Сервер не ответил. Пробую другой способ...";
-      }
-    }
-
-    try {
-      const blob = dataUrlToBlob(dataUrl);
-      const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Моё фото' });
-        modalStatus.textContent = "Открыто меню «Поделиться».";
-        saveGalleryBtn.disabled = false;
-        saveGalleryBtn.textContent = "Сохранить в галерею";
-        return;
-      }
-    } catch (e) {}
-
-    modalStatus.textContent = "Удерживай фото выше → «Сохранить изображение».";
-    saveGalleryBtn.disabled = false;
-    saveGalleryBtn.textContent = "Сохранить в галерею";
-  });
-
-  closeModalBtn.addEventListener('click', () => {
-    overlay.remove();
-  });
-}
-
-// --- 10. Утилиты ---
-function detectTransparentHole(img) {
-  const c = document.createElement('canvas');
-  c.width = img.width;
-  c.height = img.height;
-  const x = c.getContext('2d');
-  x.drawImage(img, 0, 0);
-
-  const w = c.width, h = c.height;
-  const data = x.getImageData(0, 0, w, h).data;
-  const alphaAt = (px, py) => data[(py * w + px) * 4 + 3];
-
-  const outside = new Uint8Array(w * h);
-  const queue = [];
-  const push = (px, py) => {
-    const idx = py * w + px;
-    if (!outside[idx] && alphaAt(px, py) < 180) {
-      outside[idx] = 1;
-      queue.push(idx);
-    }
-  };
-
-  for (let px = 0; px < w; px++) { push(px, 0); push(px, h - 1); }
-  for (let py = 0; py < h; py++) { push(0, py); push(w - 1, py); }
-
-  let head = 0;
-  while (head < queue.length) {
-    const idx = queue[head++];
-    const px = idx % w;
-    const py = Math.floor(idx / w);
-    if (px > 0) push(px - 1, py);
-    if (px < w - 1) push(px + 1, py);
-    if (py > 0) push(px, py - 1);
-    if (py < h - 1) push(px, py + 1);
-  }
-
-  let minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
-  for (let py = 0; py < h; py++) {
-    for (let px = 0; px < w; px++) {
-      const idx = py * w + px;
-      if (!outside[idx] && alphaAt(px, py) < 180) {
-        count++;
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
-        if (py < minY) minY = py;
-        if (py > maxY) maxY = py;
-      }
-    }
-  }
-
-  if (count > (w * h * 0.05)) {
-    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
-  }
-  return {
-    x: Math.round(w * 0.08),
-    y: Math.round(h * 0.08),
-    w: Math.round(w * 0.84),
-    h: Math.round(h * 0.84)
-  };
-}
-
-function roundRectPath(c, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
-  c.beginPath();
-  c.moveTo(x + r, y);
-  c.arcTo(x + w, y, x + w, y + h, r);
-  c.arcTo(x + w, y + h, x, y + h, r);
-  c.arcTo(x, y + h, x, y, r);
-  c.arcTo(x, y, x + w, y, r);
-  c.closePath();
-}
-
-function dataUrlToBlob(dataUrl) {
-  const parts = dataUrl.split(',');
-  const mime = parts[0].match(/:(.*?);/)[1];
-  const bstr = atob(parts[1]);
-  const n = bstr.length;
-  const u8arr = new Uint8Array(n);
-  for (let i = 0; i < n; i++) u8arr[i] = bstr.charCodeAt(i);
-  return new Blob([u8arr], { type: mime });
-}
-
-function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadImageFromFile(file) {
-  return fileToDataUrl(file).then(loadImageFromSrc);
-}
-
-function loadImageFromSrc(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
-}
+        const json = await res.json
