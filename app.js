@@ -1,6 +1,6 @@
 const tg = window.Telegram?.WebApp || {
   ready(){}, expand(){}, close(){},
-  initDataUnsafe: {}, colorScheme: 'light',
+  initDataUnsafe: {}, colorScheme: 'dark',
   setHeaderColor(){}, setBackgroundColor(){}
 };
 tg.ready();
@@ -12,8 +12,6 @@ const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_9kYrISxwlD7XV8j2H
 // --- Тема ---
 const themeToggle = document.getElementById('themeToggle');
 const themeIcon = document.getElementById('themeIcon');
-const undoBtn = document.getElementById('undoBtn');
-const undoActionBtn = document.getElementById('undoActionBtn');
 const metaTheme = document.querySelector('meta[name="theme-color"]');
 
 function safeGetTheme() {
@@ -26,7 +24,7 @@ function safeSetTheme(v) {
 function applyTheme(theme, save = true) {
   document.documentElement.setAttribute('data-theme', theme);
   themeIcon.textContent = theme === 'dark' ? '☀' : '☾';
-  const bg = theme === 'dark' ? '#0c0d10' : '#f3f4f8';
+  const bg = theme === 'dark' ? '#06060a' : '#f3f4f8';
   if (metaTheme) metaTheme.setAttribute('content', bg);
   try { tg.setHeaderColor?.(bg); tg.setBackgroundColor?.(bg); } catch (e) {}
   if (save) safeSetTheme(theme);
@@ -34,7 +32,7 @@ function applyTheme(theme, save = true) {
 
 (function initTheme() {
   const saved = safeGetTheme();
-  const systemDark = tg.colorScheme === 'dark';
+  const systemDark = tg.colorScheme !== 'light';
   applyTheme(saved || (systemDark ? 'dark' : 'light'), false);
 })();
 
@@ -74,6 +72,7 @@ function hideLoading() {
 const uploadSection = document.getElementById('uploadSection');
 const fileInput = document.getElementById('fileInput');
 const fileInputMore = document.getElementById('fileInputMore');
+const replaceInput = document.getElementById('replaceInput');
 const frameInput = document.getElementById('frameInput');
 const bgInput = document.getElementById('bgInput');
 const bgList = document.getElementById('bgList');
@@ -140,7 +139,7 @@ const cropResetBtn = document.getElementById('cropResetBtn');
 const cropApplyBtn = document.getElementById('cropApplyBtn');
 const cropCancelBtn = document.getElementById('cropCancelBtn');
 
-// Вкладки
+// Нижняя панель + шторка
 const dockTabs = document.getElementById('dockTabs');
 const dockBody = document.getElementById('dockBody');
 const panels = {
@@ -149,28 +148,69 @@ const panels = {
   frame: document.getElementById('panel-frame')
 };
 
-// === ТАБЫ: toggle-логика, открытие только по выбору ===
+// Плавающие кнопки
+const undoActionBtn = document.getElementById('undoActionBtn');
+const redoActionBtn = document.getElementById('redoActionBtn');
+const duplicateSideBtn = document.getElementById('duplicateSideBtn');
+const flipSideBtn = document.getElementById('flipSideBtn');
+const layersBtn = document.getElementById('layersBtn');
+const layersMenu = document.getElementById('layersMenu');
+const menuLayerUp = document.getElementById('menuLayerUp');
+const menuLayerDown = document.getElementById('menuLayerDown');
+const menuDuplicate = document.getElementById('menuDuplicate');
+const menuDelete = document.getElementById('menuDelete');
+
+// === ТАБЫ / ШТОРКА: toggle-логика ===
 let activePanelName = null;
 
 function setActivePanel(name) {
   activePanelName = name;
-  document.querySelectorAll('.dock-tab').forEach(b => {
-    b.classList.toggle('active', b.dataset.panel === name);
+  document.querySelectorAll('.tool-btn').forEach(b => {
+    b.classList.toggle('active', !!b.dataset.panel && b.dataset.panel === name);
   });
   Object.keys(panels).forEach(k => {
     panels[k].classList.toggle('hidden', k !== name);
   });
   dockBody.classList.toggle('hidden', !name);
-  // Пересчитать размер canvas после изменения высоты (stage-area изменился)
-  requestAnimationFrame(fitCanvasToStage);
+}
+
+function handleToolAction(action) {
+  switch (action) {
+    case 'add':
+      fileInputMore.click();
+      break;
+    case 'replace':
+      if (photos.length) replaceInput.click();
+      break;
+    case 'crop':
+      if (photos.length) cropModeBtn.click();
+      break;
+    case 'layout':
+      if (photos.length) autoLayoutBtn.click();
+      break;
+    case 'flip':
+      flipSelectedPhoto();
+      break;
+    case 'duplicate':
+      duplicateSelectedPhoto();
+      break;
+    case 'reset':
+      if (photos.length) resetPhotoBtn.click();
+      break;
+  }
 }
 
 dockTabs.addEventListener('click', (e) => {
-  const btn = e.target.closest('.dock-tab');
+  const btn = e.target.closest('.tool-btn');
   if (!btn) return;
+  if (btn.dataset.action) {
+    handleToolAction(btn.dataset.action);
+    return;
+  }
   const name = btn.dataset.panel;
+  if (!name) return;
   if (activePanelName === name) {
-    setActivePanel(null); // повторный клик — свернуть
+    setActivePanel(null);
   } else {
     setActivePanel(name);
   }
@@ -179,12 +219,16 @@ dockTabs.addEventListener('click', (e) => {
 // --- Константы ---
 const MAX_PHOTOS = 10;
 const STAGE_W = 1000;
-const STAGE_H = 1000;
+const STAGE_H = 1500; // вертикальный 2:3 как портрет на референсе
 const SNAP_GAP = 16;
 const SNAP_THRESHOLD = 28;
 const MAX_EFFECT_DIM = 900;
 const MAX_UNDO = 30;
 const HEAVY_PRESETS = new Set(['anime', 'cartoon', 'dreamy']);
+
+const HANDLE_R = 22;        // радиус кружков на логическом канвасе
+const HANDLE_HIT = 42;      // радиус попадания пальцем
+const ROTATE_OFFSET = 78;   // отступ кнопки поворота от нижнего края
 
 // --- Состояние ---
 let photos = [];
@@ -197,14 +241,16 @@ let selectedIndex = 0;
 let swapMode = false;
 let swapFirstIndex = null;
 let dragState = null;
+let gestureState = null;
 let activeSnap = null;
 let renderScheduled = false;
 let cropState = null;
 
 let currentModeValue = 'frame';
-let frameEnabled = false; // === по умолчанию белой рамки нет ===
+let frameEnabled = false;
 
 let undoStack = [];
+let redoStack = [];
 let sliderGestureActive = false;
 let sliderGestureTimer = null;
 let effectRebuildTimer = null;
@@ -218,16 +264,19 @@ const borderMaskCtx = borderMaskCanvas.getContext('2d');
 const finalCanvas = document.createElement('canvas');
 const finalCtx = finalCanvas.getContext('2d');
 
-// === Подгонка canvas под размер stage-area ===
+// === Подгонка canvas под экран (с учётом плавающих панелей) ===
 function fitCanvasToStage() {
   const stage = document.querySelector('.stage-area');
   if (!stage || !canvas.width) return;
   const rect = stage.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return;
 
-  const pad = 16; // 8px padding * 2
-  const availW = Math.max(1, rect.width - pad);
-  const availH = Math.max(1, rect.height - pad);
+  const padX = 10;
+  const padTop = 108;   // топбар + полоса миниатюр
+  const padBottom = 138; // нижний тулбар + плавающие кнопки
+
+  const availW = Math.max(1, rect.width - padX * 2);
+  const availH = Math.max(1, rect.height - padTop - padBottom);
 
   const aspect = canvas.width / canvas.height;
   let w = availW;
@@ -241,7 +290,6 @@ function fitCanvasToStage() {
   canvas.style.height = h + 'px';
 }
 
-// ResizeObserver для stage-area
 if (window.ResizeObserver) {
   const stage = document.querySelector('.stage-area');
   if (stage) {
@@ -250,6 +298,7 @@ if (window.ResizeObserver) {
   }
 }
 window.addEventListener('resize', fitCanvasToStage);
+window.addEventListener('orientationchange', () => setTimeout(fitCanvasToStage, 150));
 
 function updateScreenMode() {
   const hasPhotos = photos.length > 0;
@@ -718,7 +767,7 @@ function rebuildPhotoRender(p) {
   p.renderImg = c;
 }
 
-// --- Undo ---
+// --- Undo / Redo ---
 function cloneEffects(e) { return e ? { ...e } : createDefaultEffects(); }
 function clonePhoto(p) { return { ...p, effects: cloneEffects(p.effects) }; }
 
@@ -735,6 +784,7 @@ function captureSnapshot() {
 function pushUndoSnapshot() {
   undoStack.push(captureSnapshot());
   if (undoStack.length > MAX_UNDO) undoStack.shift();
+  redoStack = [];
   updateUndoButtonUI();
 }
 
@@ -745,15 +795,13 @@ function beginSliderGestureUndo() {
 }
 
 function updateUndoButtonUI() {
-  const has = undoStack.length > 0;
-  if (undoBtn) undoBtn.classList.toggle('hidden', !has);
-  if (undoActionBtn) undoActionBtn.disabled = !has;
+  const hasUndo = undoStack.length > 0;
+  const hasRedo = redoStack.length > 0;
+  if (undoActionBtn) undoActionBtn.disabled = !hasUndo;
+  if (redoActionBtn) redoActionBtn.disabled = !hasRedo;
 }
 
-function undoLastAction() {
-  if (!undoStack.length) return;
-  const snap = undoStack.pop();
-
+function restoreSnapshot(snap) {
   photos = snap.photos.map(clonePhoto);
   selectedIndex = snap.selectedIndex;
   currentTemplate = snap.currentTemplate;
@@ -787,6 +835,7 @@ function undoLastAction() {
   updateSwapButtonUI();
   activeSnap = null;
   dragState = null;
+  gestureState = null;
 
   if (!photos.length) {
     canvas.width = 0; canvas.height = 0;
@@ -802,17 +851,41 @@ function undoLastAction() {
   updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
+}
 
+function undoLastAction() {
+  if (!undoStack.length) return;
+  const current = captureSnapshot();
+  const snap = undoStack.pop();
+  redoStack.push(current);
+  if (redoStack.length > MAX_UNDO) redoStack.shift();
+  restoreSnapshot(snap);
+  updateUndoButtonUI();
   statusMsg.textContent = "Действие отменено";
 }
 
-if (undoBtn) undoBtn.addEventListener('click', undoLastAction);
+function redoLastAction() {
+  if (!redoStack.length) return;
+  const current = captureSnapshot();
+  const snap = redoStack.pop();
+  undoStack.push(current);
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  restoreSnapshot(snap);
+  updateUndoButtonUI();
+  statusMsg.textContent = "Действие повторено";
+}
+
 if (undoActionBtn) undoActionBtn.addEventListener('click', undoLastAction);
+if (redoActionBtn) redoActionBtn.addEventListener('click', redoLastAction);
 
 window.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && key === 'z') {
     e.preventDefault();
-    undoLastAction();
+    if (e.shiftKey) redoLastAction(); else undoLastAction();
+  } else if ((e.ctrlKey || e.metaKey) && key === 'y') {
+    e.preventDefault();
+    redoLastAction();
   }
 });
 
@@ -833,6 +906,7 @@ async function loadPhotosFromFiles(files, append = false) {
       loaded.push({
         dataUrl, img, renderImg: img, aspect,
         scale: 1.0, opacity: 1.0, rotation: 0,
+        flipX: false,
         baseW: 200, x: 0, y: 0, w: 0, h: 0,
         effects: createDefaultEffects()
       });
@@ -857,7 +931,7 @@ async function loadPhotosFromFiles(files, append = false) {
   renderAll();
   updateUndoButtonUI();
 
-  statusMsg.textContent = `Загружено: ${photos.length}. Нажми на фото для редактирования`;
+  statusMsg.textContent = `Загружено: ${photos.length}`;
 }
 
 fileInput.addEventListener('change', async (e) => {
@@ -868,6 +942,34 @@ fileInput.addEventListener('change', async (e) => {
 fileInputMore.addEventListener('change', async (e) => {
   await loadPhotosFromFiles(e.target.files, true);
   fileInputMore.value = '';
+});
+
+replaceInput.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  replaceInput.value = '';
+  if (!file || !photos.length) return;
+  try {
+    const dataUrl = await fileToDataUrl(file);
+    const img = await loadImageFromSrc(dataUrl);
+    pushUndoSnapshot();
+    const p = photos[selectedIndex];
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    p.img = img;
+    p.dataUrl = dataUrl;
+    p.aspect = img.width / img.height;
+    p.renderImg = img;
+    rebuildPhotoRender(p);
+    p.h = p.w / p.aspect;
+    p.x = cx - p.w / 2;
+    p.y = cy - p.h / 2;
+    updateThumbsUI();
+    updatePhotoEditorUI();
+    renderAll();
+    statusMsg.textContent = "Фото заменено";
+  } catch (err) {
+    statusMsg.textContent = "Не удалось заменить фото";
+  }
 });
 
 // --- Авто-раскладка ---
@@ -881,7 +983,7 @@ function autoArrangePhotos() {
   else cols = N === 1 ? 1 : (N <= 4 ? 2 : 3);
 
   const gap = SNAP_GAP;
-  const margin = 90;
+  const margin = N === 1 ? 26 : 90;
   const availW = STAGE_W - margin * 2;
   const availH = STAGE_H - margin * 2;
 
@@ -963,6 +1065,7 @@ function updateThumbsUI() {
 }
 
 function removePhoto(idx) {
+  if (!photos.length) return;
   pushUndoSnapshot();
   photos.splice(idx, 1);
   if (!photos.length) {
@@ -979,6 +1082,70 @@ function removePhoto(idx) {
   updatePhotoEditorUI();
   renderAll();
 }
+
+function duplicateSelectedPhoto() {
+  const src = photos[selectedIndex];
+  if (!src) return;
+  if (photos.length >= MAX_PHOTOS) {
+    statusMsg.textContent = "Максимум 10 фото";
+    return;
+  }
+  pushUndoSnapshot();
+  const copy = {
+    ...src,
+    effects: cloneEffects(src.effects),
+    x: src.x + 36,
+    y: src.y + 36
+  };
+  photos.splice(selectedIndex + 1, 0, copy);
+  selectedIndex = selectedIndex + 1;
+  updateThumbsUI();
+  updatePhotoEditorUI();
+  renderAll();
+  statusMsg.textContent = "Фото продублировано";
+}
+
+function flipSelectedPhoto() {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  pushUndoSnapshot();
+  p.flipX = !p.flipX;
+  updateThumbsUI();
+  renderAll();
+  statusMsg.textContent = "Фото отражено";
+}
+
+if (duplicateSideBtn) duplicateSideBtn.addEventListener('click', duplicateSelectedPhoto);
+if (flipSideBtn) flipSideBtn.addEventListener('click', flipSelectedPhoto);
+
+// Layers menu
+if (layersBtn) {
+  layersBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    layersMenu.classList.toggle('hidden');
+  });
+  document.addEventListener('click', (e) => {
+    if (!layersMenu.classList.contains('hidden') && !e.target.closest('.layers-wrap')) {
+      layersMenu.classList.add('hidden');
+    }
+  });
+}
+if (menuLayerUp) menuLayerUp.addEventListener('click', () => {
+  layersMenu.classList.add('hidden');
+  layerUpBtn.click();
+});
+if (menuLayerDown) menuLayerDown.addEventListener('click', () => {
+  layersMenu.classList.add('hidden');
+  layerDownBtn.click();
+});
+if (menuDuplicate) menuDuplicate.addEventListener('click', () => {
+  layersMenu.classList.add('hidden');
+  duplicateSelectedPhoto();
+});
+if (menuDelete) menuDelete.addEventListener('click', () => {
+  layersMenu.classList.add('hidden');
+  removePhoto(selectedIndex);
+});
 
 // --- Формат ---
 document.querySelectorAll('input[name="mode"]').forEach(r => {
@@ -1077,7 +1244,7 @@ function updatePhotoEditorUI() {
   opacitySlider.value = Math.max(10, Math.min(100, opPct));
   opacityValue.textContent = `${opPct}%`;
 
-  const rotDeg = Math.round(p.rotation ?? 0);
+  const rotDeg = Math.round(p.rotation ?? 0) % 360;
   rotationSlider.value = Math.max(0, Math.min(360, rotDeg));
   rotationValue.textContent = `${rotDeg}°`;
 
@@ -1094,6 +1261,17 @@ function updatePhotoEditorUI() {
 
   layerUpBtn.disabled = selectedIndex === photos.length - 1;
   layerDownBtn.disabled = selectedIndex === 0;
+}
+
+function syncSelectedTransformSliders() {
+  const p = photos[selectedIndex];
+  if (!p) return;
+  const sizePct = Math.round((p.scale ?? 1) * 100);
+  sizeSlider.value = Math.max(30, Math.min(250, sizePct));
+  sizeValue.textContent = `${sizePct}%`;
+  const rotDeg = Math.round(p.rotation ?? 0) % 360;
+  rotationSlider.value = Math.max(0, Math.min(360, rotDeg));
+  rotationValue.textContent = `${rotDeg}°`;
 }
 
 function scheduleEffectRebuildAndRender() {
@@ -1188,6 +1366,7 @@ applyEffectsAllBtn.addEventListener('click', () => {
   }
 });
 
+// --- Масштаб / прозрачность / поворот через слайдеры ---
 function applyPhotoScale(idx, newScale) {
   const p = photos[idx];
   if (!p) return;
@@ -1201,6 +1380,7 @@ function applyPhotoScale(idx, newScale) {
   p.x = cx - p.w / 2;
   p.y = cy - p.h / 2;
   sizeValue.textContent = `${Math.round(clamped * 100)}%`;
+  sizeSlider.value = Math.round(clamped * 100);
   scheduleRender();
 }
 
@@ -1217,7 +1397,6 @@ sizeMinusBtn.addEventListener('click', () => {
   pushUndoSnapshot();
   const next = Math.round((p.scale - 0.1) * 100) / 100;
   applyPhotoScale(selectedIndex, next);
-  sizeSlider.value = Math.round(next * 100);
 });
 
 sizePlusBtn.addEventListener('click', () => {
@@ -1226,7 +1405,6 @@ sizePlusBtn.addEventListener('click', () => {
   pushUndoSnapshot();
   const next = Math.round((p.scale + 0.1) * 100) / 100;
   applyPhotoScale(selectedIndex, next);
-  sizeSlider.value = Math.round(next * 100);
 });
 
 function applyPhotoOpacity(idx, newOpacity) {
@@ -1235,6 +1413,7 @@ function applyPhotoOpacity(idx, newOpacity) {
   const clamped = Math.max(0.1, Math.min(1.0, newOpacity));
   p.opacity = clamped;
   opacityValue.textContent = `${Math.round(clamped * 100)}%`;
+  opacitySlider.value = Math.round(clamped * 100);
   scheduleRender();
 }
 
@@ -1251,7 +1430,6 @@ opacityMinusBtn.addEventListener('click', () => {
   pushUndoSnapshot();
   const next = Math.max(0.1, Math.round(((p.opacity ?? 1) - 0.1) * 100) / 100);
   applyPhotoOpacity(selectedIndex, next);
-  opacitySlider.value = Math.round(next * 100);
 });
 
 opacityPlusBtn.addEventListener('click', () => {
@@ -1260,14 +1438,23 @@ opacityPlusBtn.addEventListener('click', () => {
   pushUndoSnapshot();
   const next = Math.min(1.0, Math.round(((p.opacity ?? 1) + 0.1) * 100) / 100);
   applyPhotoOpacity(selectedIndex, next);
-  opacitySlider.value = Math.round(next * 100);
 });
+
+function normalizeDeg(d) {
+  return ((d % 360) + 360) % 360;
+}
+function snapAngle(deg) {
+  const d = normalizeDeg(deg);
+  for (const t of [0, 90, 180, 270, 360]) {
+    if (Math.abs(d - t) <= 4) return t % 360;
+  }
+  return d;
+}
 
 function applyPhotoRotation(idx, deg) {
   const p = photos[idx];
   if (!p) return;
-  let clamped = Number(deg) || 0;
-  clamped = ((clamped % 360) + 360) % 360;
+  const clamped = normalizeDeg(Number(deg) || 0);
   p.rotation = clamped;
   rotationSlider.value = Math.round(clamped);
   rotationValue.textContent = `${Math.round(clamped)}°`;
@@ -1304,6 +1491,7 @@ resetPhotoBtn.addEventListener('click', () => {
   p.scale = 1.0;
   p.opacity = 1.0;
   p.rotation = 0;
+  p.flipX = false;
   p.effects = createDefaultEffects();
   rebuildPhotoRender(p);
   p.w = p.baseW;
@@ -1313,6 +1501,7 @@ resetPhotoBtn.addEventListener('click', () => {
   updateThumbsUI();
   updatePhotoEditorUI();
   renderAll();
+  statusMsg.textContent = "Фото сброшено";
 });
 
 autoLayoutBtn.addEventListener('click', () => {
@@ -1450,6 +1639,7 @@ function drawCropScene() {
   cropCtx.save();
   cropCtx.translate(ox + dispW / 2, oy + dispH / 2);
   cropCtx.rotate(rad);
+  if (photoRef.flipX) cropCtx.scale(-1, 1);
   cropCtx.drawImage(photoRef.img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
   cropCtx.restore();
 
@@ -1616,6 +1806,7 @@ cropApplyBtn.addEventListener('click', () => {
   outCtx.setTransform(1 / scale, 0, 0, 1 / scale, -box.x / scale, -box.y / scale);
   outCtx.translate(ox + dispW / 2, oy + dispH / 2);
   outCtx.rotate(rad);
+  if (photoRef.flipX) outCtx.scale(-1, 1);
   outCtx.drawImage(photoRef.img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
 
   const cx = photoRef.x + photoRef.w / 2;
@@ -1626,6 +1817,7 @@ cropApplyBtn.addEventListener('click', () => {
   photoRef.dataUrl = outCanvas.toDataURL('image/jpeg', 0.88);
   photoRef.aspect = outW / outH;
   photoRef.rotation = 0;
+  photoRef.flipX = false;
 
   photoRef.baseW = prevBaseW * (outW / Math.max(1, iw));
   photoRef.w = photoRef.baseW * (photoRef.scale || 1);
@@ -1670,7 +1862,6 @@ function renderAll() {
   } else {
     drawTemplateBackground(ctx, STAGE_W, STAGE_H);
 
-    // === Рамка рисуется только если frameEnabled ===
     if (frameEnabled) {
       const pad = getTemplatePad(currentTemplate);
       drawAdaptiveBacking(ctx, STAGE_W, STAGE_H, 1, 0, 0, pad);
@@ -1877,6 +2068,7 @@ function drawPhotoItem(c, p) {
   c.globalAlpha = alpha;
   c.translate(cx, cy);
   c.rotate(rad);
+  if (p.flipX) c.scale(-1, 1);
   roundRectPath(c, -p.w / 2, -p.h / 2, p.w, p.h, 14);
   c.clip();
   c.drawImage(src, -p.w / 2, -p.h / 2, p.w, p.h);
@@ -1962,31 +2154,154 @@ function drawCustomScene(c, W, H) {
   c.restore();
 }
 
-// === OVERLAY: убрана синяя рамка выделения и бейджи с номерами ===
+// --- Геометрия выбранного фото ---
+function localToWorld(p, lx, ly) {
+  const cx = p.x + p.w / 2;
+  const cy = p.y + p.h / 2;
+  const rad = ((p.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  return {
+    x: cx + lx * cos - ly * sin,
+    y: cy + lx * sin + ly * cos
+  };
+}
+function worldToLocal(p, wx, wy) {
+  const cx = p.x + p.w / 2;
+  const cy = p.y + p.h / 2;
+  const rad = ((p.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const dx = wx - cx, dy = wy - cy;
+  return {
+    x: dx * cos + dy * sin,
+    y: -dx * sin + dy * cos
+  };
+}
+
+// === OVERLAY: рамка выделения как в CapCut ===
 function drawOverlay() {
   octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
   if (!photos.length) return;
 
-  photos.forEach((p, idx) => {
-    // Пунктирная зелёная рамка — только для выбранного первого фото в режиме «Местами»
-    if (swapFirstIndex === idx) {
-      const cx = p.x + p.w / 2;
-      const cy = p.y + p.h / 2;
-      const rad = ((p.rotation || 0) * Math.PI) / 180;
+  // Зелёная пунктирная рамка выбранного первого фото в режиме "Местами"
+  if (swapFirstIndex !== null && photos[swapFirstIndex]) {
+    const p = photos[swapFirstIndex];
+    const hw = p.w / 2, hh = p.h / 2;
+    const pts = [
+      localToWorld(p, -hw, -hh),
+      localToWorld(p, hw, -hh),
+      localToWorld(p, hw, hh),
+      localToWorld(p, -hw, hh)
+    ];
+    octx.save();
+    octx.beginPath();
+    octx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < 4; i++) octx.lineTo(pts[i].x, pts[i].y);
+    octx.closePath();
+    octx.lineWidth = 6;
+    octx.strokeStyle = '#22c55e';
+    octx.setLineDash([14, 10]);
+    octx.stroke();
+    octx.restore();
+  }
 
+  // Рамка с ручками для выбранного фото
+  const p = photos[selectedIndex];
+  if (p) {
+    const hw = p.w / 2, hh = p.h / 2;
+    const rad = ((p.rotation || 0) * Math.PI) / 180;
+
+    const tl = localToWorld(p, -hw, -hh);
+    const tr = localToWorld(p,  hw, -hh);
+    const br = localToWorld(p,  hw,  hh);
+    const bl = localToWorld(p, -hw,  hh);
+
+    octx.save();
+
+    // Контур рамки
+    octx.strokeStyle = 'rgba(255,255,255,0.88)';
+    octx.lineWidth = 2.5;
+    octx.beginPath();
+    octx.moveTo(tl.x, tl.y);
+    octx.lineTo(tr.x, tr.y);
+    octx.lineTo(br.x, br.y);
+    octx.lineTo(bl.x, bl.y);
+    octx.closePath();
+    octx.stroke();
+
+    // Боковые "капсулы" на серединах сторон
+    const edges = [
+      { pt: localToWorld(p, 0, -hh), vertical: false }, // top
+      { pt: localToWorld(p, 0,  hh), vertical: false }, // bottom
+      { pt: localToWorld(p, -hw, 0), vertical: true },  // left
+      { pt: localToWorld(p,  hw, 0), vertical: true }   // right
+    ];
+    edges.forEach(({ pt, vertical }) => {
       octx.save();
-      octx.translate(cx, cy);
+      octx.translate(pt.x, pt.y);
       octx.rotate(rad);
-      roundRectPath(octx, -p.w / 2, -p.h / 2, p.w, p.h, 14);
-      octx.lineWidth = 6;
-      octx.strokeStyle = '#22c55e';
-      octx.setLineDash([12, 8]);
+      const pw = vertical ? 10 : 36;
+      const ph = vertical ? 36 : 10;
+      roundRectPath(octx, -pw / 2, -ph / 2, pw, ph, 5);
+      octx.fillStyle = '#ffffff';
+      octx.fill();
+      octx.lineWidth = 2;
+      octx.strokeStyle = 'rgba(0,0,0,0.35)';
       octx.stroke();
       octx.restore();
-    }
-  });
+    });
 
-  // Линии прилипания (snap) — при перетаскивании
+    // Ножка + кнопка поворота
+    const rotBottom = localToWorld(p, 0, hh);
+    const rotHandle = localToWorld(p, 0, hh + ROTATE_OFFSET);
+
+    octx.strokeStyle = 'rgba(255,255,255,0.75)';
+    octx.lineWidth = 2.5;
+    octx.beginPath();
+    octx.moveTo(rotBottom.x, rotBottom.y);
+    octx.lineTo(rotHandle.x, rotHandle.y);
+    octx.stroke();
+
+    octx.save();
+    octx.translate(rotHandle.x, rotHandle.y);
+    octx.rotate(rad);
+    octx.beginPath();
+    octx.arc(0, 0, 26, 0, Math.PI * 2);
+    octx.fillStyle = '#ffffff';
+    octx.fill();
+    octx.lineWidth = 2.5;
+    octx.strokeStyle = 'rgba(0,0,0,0.35)';
+    octx.stroke();
+
+    // Иконка поворота внутри
+    octx.strokeStyle = '#111';
+    octx.lineWidth = 3.2;
+    octx.beginPath();
+    octx.arc(0, 0, 10, -Math.PI * 0.75, Math.PI * 0.75);
+    octx.stroke();
+    octx.beginPath();
+    octx.moveTo(7, -10);
+    octx.lineTo(12, -3);
+    octx.lineTo(4, -1);
+    octx.closePath();
+    octx.fillStyle = '#111';
+    octx.fill();
+    octx.restore();
+
+    // Угловые кружки
+    [tl, tr, br, bl].forEach(c => {
+      octx.beginPath();
+      octx.arc(c.x, c.y, HANDLE_R, 0, Math.PI * 2);
+      octx.fillStyle = '#ffffff';
+      octx.fill();
+      octx.lineWidth = 2.5;
+      octx.strokeStyle = 'rgba(0,0,0,0.35)';
+      octx.stroke();
+    });
+
+    octx.restore();
+  }
+
+  // Линии прилипания (snap)
   if (activeSnap) {
     octx.save();
     octx.strokeStyle = '#22c55e';
@@ -2004,7 +2319,7 @@ function drawOverlay() {
   }
 }
 
-// --- Перемещение ---
+// --- Координаты и hit-test ---
 function getCanvasPoint(clientX, clientY) {
   const rect = overlayCanvas.getBoundingClientRect();
   return {
@@ -2016,56 +2331,116 @@ function getCanvasPoint(clientX, clientY) {
 function hitTestPhoto(pt) {
   for (let i = photos.length - 1; i >= 0; i--) {
     const p = photos[i];
-    const cx = p.x + p.w / 2;
-    const cy = p.y + p.h / 2;
-    const rad = ((p.rotation || 0) * Math.PI) / 180;
-    const dx = pt.x - cx;
-    const dy = pt.y - cy;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const lx = dx * cos + dy * sin;
-    const ly = -dx * sin + dy * cos;
-    if (Math.abs(lx) <= p.w / 2 && Math.abs(ly) <= p.h / 2) return i;
+    const local = worldToLocal(p, pt.x, pt.y);
+    if (Math.abs(local.x) <= p.w / 2 && Math.abs(local.y) <= p.h / 2) return i;
   }
   return null;
 }
 
-function startDrag(clientX, clientY) {
-  const pt = getCanvasPoint(clientX, clientY);
-  const idx = hitTestPhoto(pt);
-  if (idx === null) return;
+function hitTestHandle(p, pt) {
+  if (!p) return null;
+  const local = worldToLocal(p, pt.x, pt.y);
+  const hw = p.w / 2, hh = p.h / 2;
 
-  if (swapMode) { handleSwapClick(idx); return; }
+  // Кнопка поворота
+  const rotDist = Math.hypot(local.x, local.y - (hh + ROTATE_OFFSET));
+  if (rotDist <= HANDLE_HIT * 1.15) return { type: 'rotate' };
 
-  selectedIndex = idx;
-  updateThumbsUI();
-  updatePhotoEditorUI();
+  // Углы
+  const corners = [
+    { x: -hw, y: -hh }, { x: hw, y: -hh },
+    { x: -hw, y: hh },  { x: hw, y: hh }
+  ];
+  for (const c of corners) {
+    if (Math.hypot(local.x - c.x, local.y - c.y) <= HANDLE_HIT) return { type: 'scale' };
+  }
 
-  dragState = {
-    index: idx,
-    offsetX: pt.x - photos[idx].x,
-    offsetY: pt.y - photos[idx].y,
+  // Середины сторон
+  const edges = [
+    { x: 0, y: -hh }, { x: 0, y: hh },
+    { x: -hw, y: 0 }, { x: hw, y: 0 }
+  ];
+  for (const e of edges) {
+    if (Math.hypot(local.x - e.x, local.y - e.y) <= HANDLE_HIT) return { type: 'scale' };
+  }
+
+  return null;
+}
+
+// --- Жесты ---
+function startMoveGesture(idx, pt) {
+  const p = photos[idx];
+  if (!p) return;
+  gestureState = {
+    mode: 'move',
+    photoIndex: idx,
+    offsetX: pt.x - p.x,
+    offsetY: pt.y - p.y,
     undoPushed: false
   };
-
+  dragState = gestureState;
   activeSnap = null;
   drawOverlay();
 }
 
-function moveDrag(clientX, clientY, event) {
-  if (!dragState) return;
-  if (event && event.cancelable) event.preventDefault();
+function startHandleGesture(idx, type, pt) {
+  const p = photos[idx];
+  if (!p) return;
+  const cx = p.x + p.w / 2;
+  const cy = p.y + p.h / 2;
+  gestureState = {
+    mode: 'handle',
+    handleType: type,
+    photoIndex: idx,
+    startPt: pt,
+    startCenter: { x: cx, y: cy },
+    startScale: p.scale || 1,
+    startRotation: p.rotation || 0,
+    startDist: Math.max(1, Math.hypot(pt.x - cx, pt.y - cy)),
+    startAngle: Math.atan2(pt.y - cy, pt.x - cx),
+    undoPushed: false
+  };
+  dragState = gestureState;
+  activeSnap = null;
+  drawOverlay();
+}
 
-  if (!dragState.undoPushed) {
-    pushUndoSnapshot();
-    dragState.undoPushed = true;
-  }
+function startPinchGesture(touches) {
+  if (!photos.length) return;
+  let idx = selectedIndex;
+  if (idx < 0 || idx >= photos.length) idx = 0;
+  const p = photos[idx];
 
-  const pt = getCanvasPoint(clientX, clientY);
-  const p = photos[dragState.index];
+  const t1 = touches[0], t2 = touches[1];
+  const p1 = getCanvasPoint(t1.clientX, t1.clientY);
+  const p2 = getCanvasPoint(t2.clientX, t2.clientY);
+  const dist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+  const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+  const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
 
-  let nx = pt.x - dragState.offsetX;
-  let ny = pt.y - dragState.offsetY;
+  gestureState = {
+    mode: 'pinch',
+    photoIndex: idx,
+    startDist: dist,
+    startAngle: angle,
+    startMid: mid,
+    startScale: p.scale || 1,
+    startRotation: p.rotation || 0,
+    startCenter: { x: p.x + p.w / 2, y: p.y + p.h / 2 },
+    undoPushed: false
+  };
+  dragState = gestureState;
+  activeSnap = null;
+}
+
+function updateMoveGesture(pt) {
+  const g = gestureState;
+  if (!g) return;
+  const p = photos[g.photoIndex];
+  if (!p) return;
+
+  let nx = pt.x - g.offsetX;
+  let ny = pt.y - g.offsetY;
 
   nx = Math.max(-p.w * 0.25, Math.min(STAGE_W - p.w * 0.75, nx));
   ny = Math.max(-p.h * 0.25, Math.min(STAGE_H - p.h * 0.75, ny));
@@ -2079,7 +2454,7 @@ function moveDrag(clientX, clientY, event) {
   let snapLineX = null, snapLineY = null;
 
   photos.forEach((other, idx) => {
-    if (idx === dragState.index) return;
+    if (idx === g.photoIndex) return;
     const oBox = getRotatedAABB(other);
 
     const candX = [
@@ -2129,36 +2504,210 @@ function moveDrag(clientX, clientY, event) {
   scheduleRender();
 }
 
-function endDrag() {
+function updateHandleGesture(pt) {
+  const g = gestureState;
+  if (!g) return;
+  const p = photos[g.photoIndex];
+  if (!p) return;
+
+  const cx = p.x + p.w / 2;
+  const cy = p.y + p.h / 2;
+
+  if (g.handleType === 'rotate') {
+    const ang = Math.atan2(pt.y - cy, pt.x - cx);
+    let dAng = ang - g.startAngle;
+    while (dAng > Math.PI) dAng -= Math.PI * 2;
+    while (dAng < -Math.PI) dAng += Math.PI * 2;
+    let newRot = normalizeDeg(g.startRotation + (dAng * 180) / Math.PI);
+    newRot = snapAngle(newRot);
+    p.rotation = newRot;
+    rotationSlider.value = Math.round(newRot);
+    rotationValue.textContent = `${Math.round(newRot)}°`;
+    scheduleRender();
+  } else if (g.handleType === 'scale') {
+    const dist = Math.hypot(pt.x - cx, pt.y - cy);
+    let newScale = g.startScale * (dist / g.startDist);
+    newScale = Math.max(0.3, Math.min(2.5, newScale));
+    applyPhotoScale(g.photoIndex, newScale);
+  }
+}
+
+function updatePinchGesture(dist, angle, mid) {
+  const g = gestureState;
+  if (!g) return;
+  const p = photos[g.photoIndex];
+  if (!p) return;
+
+  let newScale = g.startScale * (dist / g.startDist);
+  newScale = Math.max(0.3, Math.min(2.5, newScale));
+
+  let dAng = angle - g.startAngle;
+  while (dAng > Math.PI) dAng -= Math.PI * 2;
+  while (dAng < -Math.PI) dAng += Math.PI * 2;
+  let newRot = normalizeDeg(g.startRotation + (dAng * 180) / Math.PI);
+  newRot = snapAngle(newRot);
+
+  const newW = p.baseW * newScale;
+  const newH = newW / p.aspect;
+
+  const dx = mid.x - g.startMid.x;
+  const dy = mid.y - g.startMid.y;
+  const newCx = g.startCenter.x + dx;
+  const newCy = g.startCenter.y + dy;
+
+  p.scale = newScale;
+  p.rotation = newRot;
+  p.w = newW;
+  p.h = newH;
+  p.x = newCx - newW / 2;
+  p.y = newCy - newH / 2;
+
+  syncSelectedTransformSliders();
+  scheduleRender();
+}
+
+function endGesture() {
+  gestureState = null;
   dragState = null;
   activeSnap = null;
   drawOverlay();
 }
 
+// Touch events
 overlayCanvas.addEventListener('touchstart', (e) => {
-  if (e.touches.length !== 1) return;
-  const t = e.touches[0];
-  const pt = getCanvasPoint(t.clientX, t.clientY);
-  if (hitTestPhoto(pt) !== null) {
+  if (!photos.length) return;
+
+  if (e.touches.length >= 2) {
     if (e.cancelable) e.preventDefault();
-    startDrag(t.clientX, t.clientY);
+    startPinchGesture(e.touches);
+    return;
+  }
+
+  if (e.touches.length === 1) {
+    const t = e.touches[0];
+    const pt = getCanvasPoint(t.clientX, t.clientY);
+
+    if (swapMode) {
+      const idx = hitTestPhoto(pt);
+      if (idx !== null) {
+        if (e.cancelable) e.preventDefault();
+        handleSwapClick(idx);
+      }
+      return;
+    }
+
+    const sel = photos[selectedIndex];
+    const h = hitTestHandle(sel, pt);
+    if (h) {
+      if (e.cancelable) e.preventDefault();
+      startHandleGesture(selectedIndex, h.type, pt);
+      return;
+    }
+
+    const idx = hitTestPhoto(pt);
+    if (idx !== null) {
+      if (e.cancelable) e.preventDefault();
+      if (idx !== selectedIndex) {
+        selectedIndex = idx;
+        updateThumbsUI();
+        updatePhotoEditorUI();
+      }
+      startMoveGesture(idx, pt);
+    }
   }
 }, { passive: false });
 
 overlayCanvas.addEventListener('touchmove', (e) => {
-  if (!dragState || e.touches.length !== 1) return;
-  const t = e.touches[0];
-  moveDrag(t.clientX, t.clientY, e);
+  if (!photos.length) return;
+
+  if (gestureState && gestureState.mode === 'pinch') {
+    if (e.touches.length >= 2) {
+      if (e.cancelable) e.preventDefault();
+      const t1 = e.touches[0], t2 = e.touches[1];
+      const p1 = getCanvasPoint(t1.clientX, t1.clientY);
+      const p2 = getCanvasPoint(t2.clientX, t2.clientY);
+      const dist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+
+      if (!gestureState.undoPushed) {
+        pushUndoSnapshot();
+        gestureState.undoPushed = true;
+      }
+      updatePinchGesture(dist, angle, mid);
+    }
+    return;
+  }
+
+  if (!gestureState) return;
+
+  if (e.touches.length === 1) {
+    if (e.cancelable) e.preventDefault();
+    const t = e.touches[0];
+    const pt = getCanvasPoint(t.clientX, t.clientY);
+
+    if (!gestureState.undoPushed) {
+      pushUndoSnapshot();
+      gestureState.undoPushed = true;
+    }
+
+    if (gestureState.mode === 'move') updateMoveGesture(pt);
+    else if (gestureState.mode === 'handle') updateHandleGesture(pt);
+  }
 }, { passive: false });
 
-overlayCanvas.addEventListener('touchend', endDrag);
-overlayCanvas.addEventListener('touchcancel', endDrag);
-overlayCanvas.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY));
-window.addEventListener('mousemove', (e) => {
-  if (!dragState) return;
-  moveDrag(e.clientX, e.clientY, e);
+overlayCanvas.addEventListener('touchend', (e) => {
+  if (e.touches.length === 0) endGesture();
 });
-window.addEventListener('mouseup', endDrag);
+overlayCanvas.addEventListener('touchcancel', (e) => {
+  if (e.touches.length === 0) endGesture();
+});
+
+// Mouse events (desktop)
+overlayCanvas.addEventListener('mousedown', (e) => {
+  if (!photos.length) return;
+  const pt = getCanvasPoint(e.clientX, e.clientY);
+
+  if (swapMode) {
+    const idx = hitTestPhoto(pt);
+    if (idx !== null) handleSwapClick(idx);
+    return;
+  }
+
+  const sel = photos[selectedIndex];
+  const h = hitTestHandle(sel, pt);
+  if (h) {
+    e.preventDefault();
+    startHandleGesture(selectedIndex, h.type, pt);
+    return;
+  }
+
+  const idx = hitTestPhoto(pt);
+  if (idx !== null) {
+    e.preventDefault();
+    if (idx !== selectedIndex) {
+      selectedIndex = idx;
+      updateThumbsUI();
+      updatePhotoEditorUI();
+    }
+    startMoveGesture(idx, pt);
+  }
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!gestureState) return;
+  const pt = getCanvasPoint(e.clientX, e.clientY);
+  if (!gestureState.undoPushed) {
+    pushUndoSnapshot();
+    gestureState.undoPushed = true;
+  }
+  if (gestureState.mode === 'move') updateMoveGesture(pt);
+  else if (gestureState.mode === 'handle') updateHandleGesture(pt);
+});
+
+window.addEventListener('mouseup', () => {
+  if (gestureState) endGesture();
+});
 
 // --- Экспорт ---
 function computeBBox() {
@@ -2228,6 +2777,7 @@ function renderFinalCenteredCanvas() {
 }
 
 downloadBtn.addEventListener('click', () => {
+  if (!photos.length) return;
   renderFinalCenteredCanvas();
   const dataUrl = finalCanvas.toDataURL('image/jpeg', 0.92);
   showSaveModal(dataUrl);
@@ -2412,6 +2962,6 @@ function loadImageFromSrc(src) {
   });
 }
 
-// Инициализация
+// --- Инициализация ---
 currentModeValue = getCurrentModeValue();
 updateScreenMode();
