@@ -3,27 +3,30 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#08080c">
+  <meta name="theme-color" content="#06060a">
   <title>Photo Studio</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <div class="app" id="appRoot">
+    <!-- Верхняя плавающая панель -->
     <header class="topbar">
       <div class="brand-wrap">
         <div class="brand">PHOTO STUDIO</div>
         <div class="subtitle" id="subtitleText">Рамки, коллажи и эффекты</div>
       </div>
       <div class="top-actions">
-        <button id="undoBtn" class="icon-btn undo-toggle hidden" aria-label="Отменить действие" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 7v6h6"/>
-            <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
-          </svg>
-        </button>
         <button id="themeToggle" class="icon-btn" aria-label="Сменить тему" type="button">
           <span id="themeIcon">☀</span>
+        </button>
+        <button id="downloadBtn" class="top-save-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Сохранить</span>
         </button>
       </div>
     </header>
@@ -42,9 +45,21 @@
       </label>
     </section>
 
-    <!-- Рабочая область -->
+    <!-- Полноэкранная рабочая область -->
     <main id="editorPanel" class="editor-workspace hidden">
-      <!-- ПРЕДПРОСМОТР -->
+
+      <!-- Миниатюры (плавающая полоса сверху) -->
+      <div class="thumb-bar">
+        <div id="previewThumbs" class="thumbs"></div>
+        <label class="thumb-add" title="Добавить ещё фото">
+          <input type="file" id="fileInputMore" accept="image/*" multiple>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+        </label>
+      </div>
+
+      <!-- Сцена с канвасом -->
       <div class="stage-area">
         <div class="canvas-stack" id="canvasStack">
           <canvas id="resultCanvas"></canvas>
@@ -52,237 +67,329 @@
         </div>
       </div>
 
-      <!-- КОМПАКТНОЕ МЕНЮ ВНИЗУ -->
-      <div class="control-dock">
-        <!-- Миниатюры + добавить -->
-        <div class="thumb-bar">
-          <div id="previewThumbs" class="thumbs"></div>
-          <label class="thumb-add" title="Добавить ещё фото">
-            <input type="file" id="fileInputMore" accept="image/*" multiple>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <path d="M12 5v14M5 12h14"/>
-            </svg>
-          </label>
+      <!-- Боковые круглые кнопки как на референсе -->
+      <button id="duplicateSideBtn" class="side-fab left" type="button" title="Дублировать фото">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="12" height="12" rx="2"/>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </svg>
+      </button>
+      <button id="flipSideBtn" class="side-fab right" type="button" title="Отразить фото">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v18"/>
+          <path d="M16 7l4 5-4 5"/>
+          <path d="M8 7l-4 5 4 5"/>
+        </svg>
+      </button>
+
+      <!-- Плавающие Undo / Redo слева над панелью -->
+      <div class="floating-history">
+        <button id="undoActionBtn" class="float-icon-btn" type="button" title="Отменить" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 14L4 9l5-5"/>
+            <path d="M4 9h10a6 6 0 0 1 6 6v4"/>
+          </svg>
+        </button>
+        <button id="redoActionBtn" class="float-icon-btn" type="button" title="Повторить" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 14l5-5-5-5"/>
+            <path d="M20 9H10a6 6 0 0 0-6 6v4"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Плавающая Layers кнопка справа + поповер -->
+      <div class="layers-wrap">
+        <button id="layersBtn" class="float-icon-btn" type="button" title="Слои">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+            <polyline points="2 17 12 22 22 17"/>
+            <polyline points="2 12 12 17 22 12"/>
+          </svg>
+        </button>
+        <div id="layersMenu" class="layers-menu hidden">
+          <button id="menuLayerUp" type="button">↑ Слой выше</button>
+          <button id="menuLayerDown" type="button">↓ Слой ниже</button>
+          <button id="menuDuplicate" type="button">⧉ Дублировать</button>
+          <button id="menuDelete" type="button" class="danger">🗑 Удалить фото</button>
         </div>
+      </div>
 
-        <!-- Табы: иконка + подпись -->
-        <div class="dock-tabs" id="dockTabs">
-          <button class="dock-tab" data-panel="transform" type="button">
-            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 20h9"/>
-              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
-            </svg>
-            <span class="tab-label">Правка</span>
-          </button>
-          <button class="dock-tab" data-panel="effects" type="button">
-            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6l2.1-2.1"/>
-              <circle cx="12" cy="12" r="3"/>
-            </svg>
-            <span class="tab-label">Эффекты</span>
-          </button>
-          <button class="dock-tab" data-panel="frame" type="button">
-            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2"/>
-              <circle cx="8.5" cy="8.5" r="1.5"/>
-              <path d="M21 15l-5-5L5 21"/>
-            </svg>
-            <span class="tab-label">Рамка</span>
-          </button>
-        </div>
+      <!-- Статус-тост -->
+      <div id="statusMsg" class="status-text">Готово</div>
 
-        <!-- Содержимое панелей -->
-        <div class="dock-body hidden" id="dockBody">
+      <!-- Скрытые элементы управления (используются из toolbar/логики) -->
+      <input type="file" id="replaceInput" accept="image/*" class="hidden-input">
 
-          <!-- ПАНЕЛЬ 1: ПРАВКА -->
-          <div id="panel-transform" class="dock-panel hidden">
-            <div id="photoEditor" class="photo-editor">
-              <div class="selected-bar">
-                <span id="selectedLabel" class="selected-label">Фото №1 из 1</span>
-                <button id="resetPhotoBtn" class="chip-btn" type="button">↺ Сброс</button>
-              </div>
+      <!-- Шторка параметров (открывается по тапу на инструмент) -->
+      <div class="tool-sheet hidden" id="dockBody">
 
-              <div class="compact-sliders">
-                <div class="c-slider">
-                  <div class="c-slider-head">
-                    <span>Размер</span>
-                    <span id="sizeValue" class="c-value">100%</span>
-                  </div>
-                  <div class="slider-line">
-                    <button id="sizeMinusBtn" class="mini-step" type="button">−</button>
-                    <input type="range" id="sizeSlider" min="30" max="250" step="5" value="100">
-                    <button id="sizePlusBtn" class="mini-step" type="button">+</button>
-                  </div>
+        <!-- ПАНЕЛЬ 1: ПРАВКА -->
+        <div id="panel-transform" class="dock-panel hidden">
+          <div id="photoEditor" class="photo-editor">
+            <div class="selected-bar">
+              <span id="selectedLabel" class="selected-label">Фото №1 из 1</span>
+              <button id="resetPhotoBtn" class="chip-btn" type="button">↺ Сброс</button>
+            </div>
+
+            <div class="compact-sliders">
+              <div class="c-slider">
+                <div class="c-slider-head">
+                  <span>Размер</span>
+                  <span id="sizeValue" class="c-value">100%</span>
                 </div>
-
-                <div class="c-slider">
-                  <div class="c-slider-head">
-                    <span>Прозрачность</span>
-                    <span id="opacityValue" class="c-value">100%</span>
-                  </div>
-                  <div class="slider-line">
-                    <button id="opacityMinusBtn" class="mini-step" type="button">−</button>
-                    <input type="range" id="opacitySlider" min="10" max="100" step="5" value="100">
-                    <button id="opacityPlusBtn" class="mini-step" type="button">+</button>
-                  </div>
-                </div>
-
-                <div class="c-slider">
-                  <div class="c-slider-head">
-                    <span>Поворот</span>
-                    <span id="rotationValue" class="c-value">0°</span>
-                  </div>
-                  <div class="slider-line">
-                    <button id="rotMinusBtn" class="mini-step" type="button">−</button>
-                    <input type="range" id="rotationSlider" min="0" max="360" step="5" value="0">
-                    <button id="rotPlusBtn" class="mini-step" type="button">+</button>
-                  </div>
+                <div class="slider-line">
+                  <button id="sizeMinusBtn" class="mini-step" type="button">−</button>
+                  <input type="range" id="sizeSlider" min="30" max="250" step="5" value="100">
+                  <button id="sizePlusBtn" class="mini-step" type="button">+</button>
                 </div>
               </div>
 
-              <div class="action-grid">
-                <button id="cropModeBtn" class="action-btn" type="button"><span class="ab-ic">✂</span>Обрезать</button>
-                <button id="swapModeBtn" class="action-btn" type="button"><span class="ab-ic">⇄</span>Местами</button>
-                <button id="layerUpBtn" class="action-btn" type="button"><span class="ab-ic">↑</span>Слой вверх</button>
-                <button id="layerDownBtn" class="action-btn" type="button"><span class="ab-ic">↓</span>Слой вниз</button>
-                <button id="autoLayoutBtn" class="action-btn" type="button"><span class="ab-ic">▦</span>Сетка</button>
-                <button id="undoActionBtn" class="action-btn" type="button" disabled><span class="ab-ic">↶</span>Отменить</button>
+              <div class="c-slider">
+                <div class="c-slider-head">
+                  <span>Прозрачность</span>
+                  <span id="opacityValue" class="c-value">100%</span>
+                </div>
+                <div class="slider-line">
+                  <button id="opacityMinusBtn" class="mini-step" type="button">−</button>
+                  <input type="range" id="opacitySlider" min="10" max="100" step="5" value="100">
+                  <button id="opacityPlusBtn" class="mini-step" type="button">+</button>
+                </div>
               </div>
 
-              <div id="editorHint" class="hint">Перетаскивай фото по полю — рядом с другими они примагничиваются.</div>
+              <div class="c-slider">
+                <div class="c-slider-head">
+                  <span>Поворот</span>
+                  <span id="rotationValue" class="c-value">0°</span>
+                </div>
+                <div class="slider-line">
+                  <button id="rotMinusBtn" class="mini-step" type="button">−</button>
+                  <input type="range" id="rotationSlider" min="0" max="360" step="5" value="0">
+                  <button id="rotPlusBtn" class="mini-step" type="button">+</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-grid">
+              <button id="cropModeBtn" class="action-btn" type="button">✂ Обрезать</button>
+              <button id="swapModeBtn" class="action-btn" type="button">⇄ Местами</button>
+              <button id="layerUpBtn" class="action-btn" type="button">↑ Вверх</button>
+              <button id="layerDownBtn" class="action-btn" type="button">↓ Вниз</button>
+              <button id="autoLayoutBtn" class="action-btn" type="button">▦ Сетка</button>
+              <button id="undoActionBtnLegacy" class="action-btn hidden" type="button"></button>
+            </div>
+
+            <div id="editorHint" class="hint">Тяни фото пальцем · 2 пальца — масштаб и поворот · кружки по углам — размер</div>
+          </div>
+        </div>
+
+        <!-- ПАНЕЛЬ 2: ЭФФЕКТЫ -->
+        <div id="panel-effects" class="dock-panel hidden">
+          <div class="effects-row" id="effectPresets">
+            <button class="effect-btn active" data-effect="none" type="button">Оригинал</button>
+            <button class="effect-btn" data-effect="anime" type="button">Аниме</button>
+            <button class="effect-btn" data-effect="cartoon" type="button">Мультяшка</button>
+            <button class="effect-btn" data-effect="vintage" type="button">Винтаж</button>
+            <button class="effect-btn" data-effect="noir" type="button">Нуар</button>
+            <button class="effect-btn" data-effect="warm" type="button">Тёплый</button>
+            <button class="effect-btn" data-effect="cold" type="button">Холодный</button>
+            <button class="effect-btn" data-effect="fade" type="button">Матовый</button>
+            <button class="effect-btn" data-effect="dramatic" type="button">Драма</button>
+            <button class="effect-btn" data-effect="dreamy" type="button">Мечта</button>
+            <button class="effect-btn" data-effect="cyberpunk" type="button">Киберпанк</button>
+            <button class="effect-btn" data-effect="vhs" type="button">VHS</button>
+            <button class="effect-btn" data-effect="glitch" type="button">Глитч</button>
+            <button class="effect-btn" data-effect="popart" type="button">Поп-арт</button>
+            <button class="effect-btn" data-effect="duotone" type="button">Дуотон</button>
+            <button class="effect-btn" data-effect="thermal" type="button">Термо</button>
+            <button class="effect-btn" data-effect="sketch" type="button">Скетч</button>
+            <button class="effect-btn" data-effect="neon" type="button">Неон</button>
+            <button class="effect-btn" data-effect="pixelate" type="button">Пиксель</button>
+            <button class="effect-btn" data-effect="invert" type="button">Негатив</button>
+          </div>
+
+          <div class="adjust-grid">
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Яркость</span><span id="effBrightnessVal">100%</span></div>
+              <input type="range" id="effBrightness" min="50" max="150" step="5" value="100">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Контраст</span><span id="effContrastVal">100%</span></div>
+              <input type="range" id="effContrast" min="50" max="150" step="5" value="100">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Насыщенность</span><span id="effSaturationVal">100%</span></div>
+              <input type="range" id="effSaturation" min="0" max="200" step="5" value="100">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Оттенок</span><span id="effHueVal">0°</span></div>
+              <input type="range" id="effHue" min="0" max="360" step="5" value="0">
+            </div>
+            <div class="adjust-item">
+              <div class="adjust-head"><span>Размытие</span><span id="effBlurVal">0px</span></div>
+              <input type="range" id="effBlur" min="0" max="10" step="1" value="0">
             </div>
           </div>
 
-          <!-- ПАНЕЛЬ 2: ЭФФЕКТЫ -->
-          <div id="panel-effects" class="dock-panel hidden">
-            <div class="effects-row" id="effectPresets">
-              <button class="effect-btn active" data-effect="none" type="button">Оригинал</button>
-              <button class="effect-btn" data-effect="anime" type="button">Аниме</button>
-              <button class="effect-btn" data-effect="cartoon" type="button">Мультяшка</button>
-              <button class="effect-btn" data-effect="vintage" type="button">Винтаж</button>
-              <button class="effect-btn" data-effect="noir" type="button">Нуар</button>
-              <button class="effect-btn" data-effect="warm" type="button">Тёплый</button>
-              <button class="effect-btn" data-effect="cold" type="button">Холодный</button>
-              <button class="effect-btn" data-effect="fade" type="button">Матовый</button>
-              <button class="effect-btn" data-effect="dramatic" type="button">Драма</button>
-              <button class="effect-btn" data-effect="dreamy" type="button">Мечта</button>
-              <button class="effect-btn" data-effect="cyberpunk" type="button">Киберпанк</button>
-              <button class="effect-btn" data-effect="vhs" type="button">VHS</button>
-              <button class="effect-btn" data-effect="glitch" type="button">Глитч</button>
-              <button class="effect-btn" data-effect="popart" type="button">Поп-арт</button>
-              <button class="effect-btn" data-effect="duotone" type="button">Дуотон</button>
-              <button class="effect-btn" data-effect="thermal" type="button">Термо</button>
-              <button class="effect-btn" data-effect="sketch" type="button">Скетч</button>
-              <button class="effect-btn" data-effect="neon" type="button">Неон</button>
-              <button class="effect-btn" data-effect="pixelate" type="button">Пиксель</button>
-              <button class="effect-btn" data-effect="invert" type="button">Негатив</button>
-            </div>
+          <button id="applyEffectsAllBtn" class="action-btn wide gradient" type="button">✨ Применить ко всем фото</button>
+        </div>
 
-            <div class="adjust-grid">
-              <div class="adjust-item">
-                <div class="adjust-head"><span>Яркость</span><span id="effBrightnessVal">100%</span></div>
-                <input type="range" id="effBrightness" min="50" max="150" step="5" value="100">
-              </div>
-              <div class="adjust-item">
-                <div class="adjust-head"><span>Контраст</span><span id="effContrastVal">100%</span></div>
-                <input type="range" id="effContrast" min="50" max="150" step="5" value="100">
-              </div>
-              <div class="adjust-item">
-                <div class="adjust-head"><span>Насыщенность</span><span id="effSaturationVal">100%</span></div>
-                <input type="range" id="effSaturation" min="0" max="200" step="5" value="100">
-              </div>
-              <div class="adjust-item">
-                <div class="adjust-head"><span>Оттенок</span><span id="effHueVal">0°</span></div>
-                <input type="range" id="effHue" min="0" max="360" step="5" value="0">
-              </div>
-              <div class="adjust-item">
-                <div class="adjust-head"><span>Размытие</span><span id="effBlurVal">0px</span></div>
-                <input type="range" id="effBlur" min="0" max="10" step="1" value="0">
-              </div>
-            </div>
-
-            <button id="applyEffectsAllBtn" class="action-btn wide gradient" type="button">✨ Применить ко всем фото</button>
+        <!-- ПАНЕЛЬ 3: РАМКА И ФОН -->
+        <div id="panel-frame" class="dock-panel hidden">
+          <div class="sub-block">
+            <div class="sub-label">Рамка вокруг фото</div>
+            <button id="frameToggleBtn" class="action-btn wide" type="button">Добавить рамку</button>
           </div>
 
-          <!-- ПАНЕЛЬ 3: РАМКА И ФОН -->
-          <div id="panel-frame" class="dock-panel hidden">
-            <div class="sub-block">
-              <div class="sub-label">Рамка вокруг фото</div>
-              <button id="frameToggleBtn" class="action-btn wide" type="button">Добавить рамку</button>
+          <div class="sub-block">
+            <div class="sub-label">Формат</div>
+            <div class="segment">
+              <label class="segment-item">
+                <input type="radio" name="mode" value="frame" checked>
+                <span>В одну рамку</span>
+              </label>
+              <label class="segment-item">
+                <input type="radio" name="mode" value="collage">
+                <span>Коллаж</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-label">Стиль рамки</div>
+            <div class="templates" id="templateList">
+              <button class="tpl-btn active" data-tpl="polaroid" type="button">Polaroid</button>
+              <button class="tpl-btn" data-tpl="gold" type="button">Gold</button>
+              <button class="tpl-btn" data-tpl="film" type="button">Film</button>
+              <button class="tpl-btn" data-tpl="blur" type="button">Blur</button>
+              <button class="tpl-btn" data-tpl="custom" type="button">Своя PNG</button>
             </div>
 
-            <div class="sub-block">
-              <div class="sub-label">Формат</div>
-              <div class="segment">
-                <label class="segment-item">
-                  <input type="radio" name="mode" value="frame" checked>
-                  <span>В одну рамку</span>
-                </label>
-                <label class="segment-item">
-                  <input type="radio" name="mode" value="collage">
-                  <span>Коллаж</span>
-                </label>
-              </div>
+            <div id="customFrameBox" class="custom-frame hidden">
+              <label class="custom-upload">
+                <input type="file" id="frameInput" accept="image/png">
+                <span>Загрузить PNG-рамку</span>
+              </label>
+              <div id="frameStatus" class="hint">PNG не выбран</div>
+            </div>
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-label">Фон итогового фото</div>
+            <div class="bg-grid" id="bgList">
+              <button class="bg-btn active" data-bg="default" type="button">Шаблон</button>
+              <button class="bg-btn" data-bg="white" type="button">Белый</button>
+              <button class="bg-btn" data-bg="black" type="button">Тёмный</button>
+              <button class="bg-btn" data-bg="cream" type="button">Кремовый</button>
+              <button class="bg-btn" data-bg="sunset" type="button">Sunset</button>
+              <button class="bg-btn" data-bg="ocean" type="button">Ocean</button>
+              <button class="bg-btn" data-bg="purple" type="button">Purple</button>
+              <button class="bg-btn" data-bg="mint" type="button">Mint</button>
+              <button class="bg-btn" data-bg="peach" type="button">Peach</button>
+              <button class="bg-btn" data-bg="dots" type="button">Горошек</button>
+              <button class="bg-btn" data-bg="grid" type="button">Сетка</button>
             </div>
 
-            <div class="sub-block">
-              <div class="sub-label">Стиль рамки</div>
-              <div class="templates" id="templateList">
-                <button class="tpl-btn active" data-tpl="polaroid" type="button">Polaroid</button>
-                <button class="tpl-btn" data-tpl="gold" type="button">Gold</button>
-                <button class="tpl-btn" data-tpl="film" type="button">Film</button>
-                <button class="tpl-btn" data-tpl="blur" type="button">Blur</button>
-                <button class="tpl-btn" data-tpl="custom" type="button">Своя PNG</button>
-              </div>
-
-              <div id="customFrameBox" class="custom-frame hidden">
-                <label class="custom-upload">
-                  <input type="file" id="frameInput" accept="image/png">
-                  <span>Загрузить PNG-рамку</span>
-                </label>
-                <div id="frameStatus" class="hint">PNG не выбран</div>
-              </div>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-label">Фон итогового фото</div>
-              <div class="bg-grid" id="bgList">
-                <button class="bg-btn active" data-bg="default" type="button">Шаблон</button>
-                <button class="bg-btn" data-bg="white" type="button">Белый</button>
-                <button class="bg-btn" data-bg="black" type="button">Тёмный</button>
-                <button class="bg-btn" data-bg="cream" type="button">Кремовый</button>
-                <button class="bg-btn" data-bg="sunset" type="button">Sunset</button>
-                <button class="bg-btn" data-bg="ocean" type="button">Ocean</button>
-                <button class="bg-btn" data-bg="purple" type="button">Purple</button>
-                <button class="bg-btn" data-bg="mint" type="button">Mint</button>
-                <button class="bg-btn" data-bg="peach" type="button">Peach</button>
-                <button class="bg-btn" data-bg="dots" type="button">Горошек</button>
-                <button class="bg-btn" data-bg="grid" type="button">Сетка</button>
-              </div>
-
-              <div class="custom-frame" style="margin-top:8px;">
-                <label class="custom-upload">
-                  <input type="file" id="bgInput" accept="image/*">
-                  <span>Загрузить свой фон</span>
-                </label>
-                <div id="bgStatus" class="hint">Свой фон не выбран</div>
-              </div>
+            <div class="custom-frame" style="margin-top:8px;">
+              <label class="custom-upload">
+                <input type="file" id="bgInput" accept="image/*">
+                <span>Загрузить свой фон</span>
+              </label>
+              <div id="bgStatus" class="hint">Свой фон не выбран</div>
             </div>
           </div>
         </div>
 
-        <!-- Нижняя панель сохранения -->
-        <div class="dock-footer">
-          <div id="statusMsg" class="status-text">Готово</div>
-          <button id="downloadBtn" class="primary-btn" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            <span>Сохранить</span>
-          </button>
-        </div>
+      </div>
+
+      <!-- НИЖНЯЯ ПАНЕЛЬ ИНСТРУМЕНТОВ (CapCut-style) -->
+      <div class="bottom-toolbar" id="dockTabs">
+        <button class="tool-btn" data-action="add" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"/>
+            <path d="M12 8v8M8 12h8"/>
+          </svg>
+          <span class="tb-label">Добавить</span>
+        </button>
+
+        <button class="tool-btn" data-action="replace" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h13l-3-3"/>
+            <path d="M20 17H7l3 3"/>
+            <rect x="3" y="10" width="18" height="4" rx="1" opacity="0.35"/>
+          </svg>
+          <span class="tb-label">Заменить</span>
+        </button>
+
+        <button class="tool-btn" data-action="crop" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 2v14a2 2 0 0 0 2 2h14"/>
+            <path d="M18 22V8a2 2 0 0 0-2-2H2"/>
+          </svg>
+          <span class="tb-label">Обрезать</span>
+        </button>
+
+        <button class="tool-btn" data-panel="effects" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span class="tb-label">Эффекты</span>
+        </button>
+
+        <button class="tool-btn" data-panel="frame" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2.5"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <path d="M21 15l-5-5L5 21"/>
+          </svg>
+          <span class="tb-label">Рамка</span>
+        </button>
+
+        <button class="tool-btn" data-panel="transform" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="7" x2="20" y2="7"/>
+            <circle cx="9" cy="7" r="2"/>
+            <line x1="4" y1="17" x2="20" y2="17"/>
+            <circle cx="15" cy="17" r="2"/>
+          </svg>
+          <span class="tb-label">Правка</span>
+        </button>
+
+        <button class="tool-btn" data-action="layout" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+          <span class="tb-label">Сетка</span>
+        </button>
+
+        <button class="tool-btn" data-action="flip" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18"/>
+            <path d="M16 7l4 5-4 5"/>
+            <path d="M8 7l-4 5 4 5"/>
+          </svg>
+          <span class="tb-label">Отразить</span>
+        </button>
+
+        <button class="tool-btn" data-action="duplicate" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="12" height="12" rx="2"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+          </svg>
+          <span class="tb-label">Копия</span>
+        </button>
+
+        <button class="tool-btn" data-action="reset" type="button">
+          <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+            <path d="M3 3v5h5"/>
+          </svg>
+          <span class="tb-label">Сброс</span>
+        </button>
       </div>
     </main>
   </div>
