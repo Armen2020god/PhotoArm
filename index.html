@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="light">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#f4f4f6">
+  <meta name="theme-color" content="#08080c">
   <title>Photo Studio</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -17,10 +17,13 @@
       </div>
       <div class="top-actions">
         <button id="undoBtn" class="icon-btn undo-toggle hidden" aria-label="Отменить действие" type="button">
-          <span>↶</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7v6h6"/>
+            <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
+          </svg>
         </button>
         <button id="themeToggle" class="icon-btn" aria-label="Сменить тему" type="button">
-          <span id="themeIcon">☾</span>
+          <span id="themeIcon">☀</span>
         </button>
       </div>
     </header>
@@ -29,15 +32,19 @@
     <section id="uploadSection" class="upload-screen">
       <label class="upload-drop">
         <input type="file" id="fileInput" accept="image/*" multiple>
-        <div class="upload-circle">+</div>
+        <div class="upload-circle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+        </div>
         <div class="upload-title">Добавить фотографии</div>
-        <div class="upload-sub">От 1 до 10 фото • без обрезки</div>
+        <div class="upload-sub">От 1 до 10 фото · без обрезки</div>
       </label>
     </section>
 
     <!-- Рабочая область -->
     <main id="editorPanel" class="editor-workspace hidden">
-      <!-- ПРЕДПРОСМОТР НА ВЕСЬ ЭКРАН -->
+      <!-- ПРЕДПРОСМОТР -->
       <div class="stage-area">
         <div class="canvas-stack" id="canvasStack">
           <canvas id="resultCanvas"></canvas>
@@ -52,18 +59,39 @@
           <div id="previewThumbs" class="thumbs"></div>
           <label class="thumb-add" title="Добавить ещё фото">
             <input type="file" id="fileInputMore" accept="image/*" multiple>
-            <span>+</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
           </label>
         </div>
 
-        <!-- Табы: одна строка -->
+        <!-- Табы: иконка + подпись -->
         <div class="dock-tabs" id="dockTabs">
-          <button class="dock-tab" data-panel="transform" type="button">✏️ Правка</button>
-          <button class="dock-tab" data-panel="effects" type="button">✨ Эффекты</button>
-          <button class="dock-tab" data-panel="frame" type="button">🖼 Рамка и фон</button>
+          <button class="dock-tab" data-panel="transform" type="button">
+            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9"/>
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+            </svg>
+            <span class="tab-label">Правка</span>
+          </button>
+          <button class="dock-tab" data-panel="effects" type="button">
+            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6l2.1-2.1"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <span class="tab-label">Эффекты</span>
+          </button>
+          <button class="dock-tab" data-panel="frame" type="button">
+            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <path d="M21 15l-5-5L5 21"/>
+            </svg>
+            <span class="tab-label">Рамка</span>
+          </button>
         </div>
 
-        <!-- Содержимое панелей (открывается только при выборе таба) -->
+        <!-- Содержимое панелей -->
         <div class="dock-body hidden" id="dockBody">
 
           <!-- ПАНЕЛЬ 1: ПРАВКА -->
@@ -78,7 +106,7 @@
                 <div class="c-slider">
                   <div class="c-slider-head">
                     <span>Размер</span>
-                    <span id="sizeValue">100%</span>
+                    <span id="sizeValue" class="c-value">100%</span>
                   </div>
                   <div class="slider-line">
                     <button id="sizeMinusBtn" class="mini-step" type="button">−</button>
@@ -90,7 +118,7 @@
                 <div class="c-slider">
                   <div class="c-slider-head">
                     <span>Прозрачность</span>
-                    <span id="opacityValue">100%</span>
+                    <span id="opacityValue" class="c-value">100%</span>
                   </div>
                   <div class="slider-line">
                     <button id="opacityMinusBtn" class="mini-step" type="button">−</button>
@@ -102,7 +130,7 @@
                 <div class="c-slider">
                   <div class="c-slider-head">
                     <span>Поворот</span>
-                    <span id="rotationValue">0°</span>
+                    <span id="rotationValue" class="c-value">0°</span>
                   </div>
                   <div class="slider-line">
                     <button id="rotMinusBtn" class="mini-step" type="button">−</button>
@@ -113,15 +141,15 @@
               </div>
 
               <div class="action-grid">
-                <button id="cropModeBtn" class="action-btn" type="button">✂️ Обрезать</button>
-                <button id="swapModeBtn" class="action-btn" type="button">⇄ Местами</button>
-                <button id="layerUpBtn" class="action-btn" type="button">Слой ↑</button>
-                <button id="layerDownBtn" class="action-btn" type="button">Слой ↓</button>
-                <button id="autoLayoutBtn" class="action-btn" type="button">Сетка</button>
-                <button id="undoActionBtn" class="action-btn" type="button" disabled>↶ Отменить</button>
+                <button id="cropModeBtn" class="action-btn" type="button"><span class="ab-ic">✂</span>Обрезать</button>
+                <button id="swapModeBtn" class="action-btn" type="button"><span class="ab-ic">⇄</span>Местами</button>
+                <button id="layerUpBtn" class="action-btn" type="button"><span class="ab-ic">↑</span>Слой вверх</button>
+                <button id="layerDownBtn" class="action-btn" type="button"><span class="ab-ic">↓</span>Слой вниз</button>
+                <button id="autoLayoutBtn" class="action-btn" type="button"><span class="ab-ic">▦</span>Сетка</button>
+                <button id="undoActionBtn" class="action-btn" type="button" disabled><span class="ab-ic">↶</span>Отменить</button>
               </div>
 
-              <div id="editorHint" class="hint">Перетаскивай фото по полю. Рядом с другими они примагничиваются.</div>
+              <div id="editorHint" class="hint">Перетаскивай фото по полю — рядом с другими они примагничиваются.</div>
             </div>
           </div>
 
@@ -173,7 +201,7 @@
               </div>
             </div>
 
-            <button id="applyEffectsAllBtn" class="action-btn wide" type="button">✨ Применить ко всем фото</button>
+            <button id="applyEffectsAllBtn" class="action-btn wide gradient" type="button">✨ Применить ко всем фото</button>
           </div>
 
           <!-- ПАНЕЛЬ 3: РАМКА И ФОН -->
@@ -219,7 +247,7 @@
             <div class="sub-block">
               <div class="sub-label">Фон итогового фото</div>
               <div class="bg-grid" id="bgList">
-                <button class="bg-btn active" data-bg="default" type="button">По шаблону</button>
+                <button class="bg-btn active" data-bg="default" type="button">Шаблон</button>
                 <button class="bg-btn" data-bg="white" type="button">Белый</button>
                 <button class="bg-btn" data-bg="black" type="button">Тёмный</button>
                 <button class="bg-btn" data-bg="cream" type="button">Кремовый</button>
@@ -246,7 +274,14 @@
         <!-- Нижняя панель сохранения -->
         <div class="dock-footer">
           <div id="statusMsg" class="status-text">Готово</div>
-          <button id="downloadBtn" class="primary-btn" type="button">Сохранить фото</button>
+          <button id="downloadBtn" class="primary-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Сохранить</span>
+          </button>
         </div>
       </div>
     </main>
@@ -261,9 +296,11 @@
         <canvas id="cropCanvas"></canvas>
       </div>
       <div class="crop-actions">
-        <button id="cropResetBtn" class="action-btn" type="button">Сброс рамки</button>
-        <button id="cropApplyBtn" class="primary-btn" style="padding:13px;" type="button">Применить</button>
-        <button id="cropCancelBtn" class="save-btn-secondary" type="button">Отмена</button>
+        <button id="cropApplyBtn" class="primary-btn" style="width:100%;justify-content:center;" type="button">Применить</button>
+        <div class="crop-row">
+          <button id="cropResetBtn" class="action-btn" type="button">Сброс</button>
+          <button id="cropCancelBtn" class="action-btn" type="button">Отмена</button>
+        </div>
       </div>
     </div>
   </div>
