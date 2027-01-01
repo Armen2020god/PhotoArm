@@ -6,7 +6,6 @@ const tg = window.Telegram?.WebApp || {
 tg.ready();
 tg.expand();
 
-// ВСТАВЬ СЮДА СВОЙ URL ВЕБ-ПРИЛОЖЕНИЯ GOOGLE SCRIPT (заканчивается на /exec)
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_9kYrISxwlD7XV8j2HI8dtBXamcgckjEm3IzgEHEfRCx934NPTqj1cXQ3oJlPnIgo0A/exec";
 
 // --- Тема ---
@@ -139,13 +138,25 @@ const cropResetBtn = document.getElementById('cropResetBtn');
 const cropApplyBtn = document.getElementById('cropApplyBtn');
 const cropCancelBtn = document.getElementById('cropCancelBtn');
 
-// Нижняя панель + шторка
 const dockTabs = document.getElementById('dockTabs');
 const dockBody = document.getElementById('dockBody');
 const panels = {
   transform: document.getElementById('panel-transform'),
   effects: document.getElementById('panel-effects'),
   frame: document.getElementById('panel-frame')
+};
+
+// Новые элементы для сворачивания/возврата шторки
+const hideSheetBtn = document.getElementById('hideSheetBtn');
+const reopenSheetBtn = document.getElementById('reopenSheetBtn');
+const reopenSheetText = document.getElementById('reopenSheetText');
+const sheetTitle = document.getElementById('sheetTitle');
+const appRoot = document.getElementById('appRoot');
+
+const PANEL_TITLES = {
+  transform: 'Правка фото',
+  effects: 'Эффекты',
+  frame: 'Рамка и фон'
 };
 
 // Плавающие кнопки
@@ -162,16 +173,57 @@ const menuDelete = document.getElementById('menuDelete');
 
 // === ТАБЫ / ШТОРКА: toggle-логика ===
 let activePanelName = null;
+let sheetMinimized = false;
 
-function setActivePanel(name) {
+function setActivePanel(name, options = {}) {
+  const minimize = !!options.minimize;
+
+  if (!name) {
+    activePanelName = null;
+    sheetMinimized = false;
+
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+    Object.keys(panels).forEach(k => panels[k].classList.add('hidden'));
+
+    if (dockBody) dockBody.classList.add('hidden');
+    if (reopenSheetBtn) reopenSheetBtn.classList.add('hidden');
+    if (appRoot) appRoot.classList.remove('sheet-minimized');
+
+    requestAnimationFrame(fitCanvasToStage);
+    setTimeout(fitCanvasToStage, 260);
+    return;
+  }
+
   activePanelName = name;
+  sheetMinimized = minimize;
+
   document.querySelectorAll('.tool-btn').forEach(b => {
     b.classList.toggle('active', !!b.dataset.panel && b.dataset.panel === name);
   });
+
   Object.keys(panels).forEach(k => {
     panels[k].classList.toggle('hidden', k !== name);
   });
-  dockBody.classList.toggle('hidden', !name);
+
+  if (sheetTitle) {
+    sheetTitle.textContent = PANEL_TITLES[name] || 'Настройки';
+  }
+
+  if (dockBody) dockBody.classList.toggle('hidden', minimize);
+
+  if (reopenSheetBtn) {
+    reopenSheetBtn.classList.toggle('hidden', !minimize);
+    if (minimize && reopenSheetText) {
+      reopenSheetText.textContent = 'Показать: ' + (PANEL_TITLES[name] || 'панель');
+    }
+  }
+
+  if (appRoot) {
+    appRoot.classList.toggle('sheet-minimized', minimize);
+  }
+
+  requestAnimationFrame(fitCanvasToStage);
+  setTimeout(fitCanvasToStage, 280);
 }
 
 function handleToolAction(action) {
@@ -203,32 +255,113 @@ function handleToolAction(action) {
 dockTabs.addEventListener('click', (e) => {
   const btn = e.target.closest('.tool-btn');
   if (!btn) return;
+
   if (btn.dataset.action) {
     handleToolAction(btn.dataset.action);
     return;
   }
+
   const name = btn.dataset.panel;
   if (!name) return;
+
   if (activePanelName === name) {
-    setActivePanel(null);
+    // Повторный тап по активной вкладке: свернуть/развернуть шторку
+    setActivePanel(name, { minimize: !sheetMinimized });
   } else {
-    setActivePanel(name);
+    setActivePanel(name, { minimize: false });
   }
+});
+
+// Скрытие шторки кнопкой "Скрыть"
+if (hideSheetBtn) {
+  hideSheetBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (activePanelName) {
+      setActivePanel(activePanelName, { minimize: true });
+    } else {
+      if (dockBody) dockBody.classList.add('hidden');
+      if (reopenSheetBtn) reopenSheetBtn.classList.add('hidden');
+      if (appRoot) appRoot.classList.remove('sheet-minimized');
+      requestAnimationFrame(fitCanvasToStage);
+    }
+  });
+}
+
+// Возврат шторки
+if (reopenSheetBtn) {
+  reopenSheetBtn.addEventListener('click', () => {
+    if (activePanelName) {
+      setActivePanel(activePanelName, { minimize: false });
+    } else {
+      setActivePanel('transform', { minimize: false });
+    }
+  });
+}
+
+// Сворачивание целых панелей (Правка / Эффекты / Рамка)
+document.querySelectorAll('.panel-collapse-btn').forEach(btn => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const panelId = btn.dataset.collapsePanel;
+    const panel = panelId ? document.getElementById(panelId) : btn.closest('.dock-panel');
+    if (!panel) return;
+
+    const collapsed = panel.classList.toggle('panel-collapsed');
+    btn.textContent = collapsed ? '▸ Развернуть' : '▾ Свернуть';
+
+    requestAnimationFrame(fitCanvasToStage);
+    setTimeout(fitCanvasToStage, 260);
+  });
+});
+
+// Сворачивание подблоков (Рамка вокруг фото, Формат, Стиль, Фон, Пресеты, Ручная настройка)
+document.querySelectorAll('.sub-toggle').forEach(toggle => {
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const block = toggle.closest('.sub-block');
+    if (!block) return;
+
+    block.classList.toggle('collapsed');
+    requestAnimationFrame(fitCanvasToStage);
+    setTimeout(fitCanvasToStage, 260);
+  });
+});
+
+// Сворачивание отдельных слайдеров в «Правка»
+document.querySelectorAll('.c-slider-head').forEach(head => {
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const slider = head.closest('.c-slider');
+    if (!slider) return;
+    slider.classList.toggle('collapsed');
+    requestAnimationFrame(fitCanvasToStage);
+  });
+});
+
+// Сворачивание отдельных ползунков эффектов
+document.querySelectorAll('.adjust-head').forEach(head => {
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = head.closest('.adjust-item');
+    if (!item) return;
+    item.classList.toggle('collapsed');
+    requestAnimationFrame(fitCanvasToStage);
+  });
 });
 
 // --- Константы ---
 const MAX_PHOTOS = 10;
 const STAGE_W = 1000;
-const STAGE_H = 1500; // вертикальный 2:3 как портрет на референсе
+const STAGE_H = 1500;
 const SNAP_GAP = 16;
 const SNAP_THRESHOLD = 28;
 const MAX_EFFECT_DIM = 900;
 const MAX_UNDO = 30;
 const HEAVY_PRESETS = new Set(['anime', 'cartoon', 'dreamy']);
 
-const HANDLE_R = 22;        // радиус кружков на логическом канвасе
-const HANDLE_HIT = 42;      // радиус попадания пальцем
-const ROTATE_OFFSET = 78;   // отступ кнопки поворота от нижнего края
+const HANDLE_R = 22;
+const HANDLE_HIT = 42;
+const ROTATE_OFFSET = 78;
 
 // --- Состояние ---
 let photos = [];
@@ -264,7 +397,7 @@ const borderMaskCtx = borderMaskCanvas.getContext('2d');
 const finalCanvas = document.createElement('canvas');
 const finalCtx = finalCanvas.getContext('2d');
 
-// === Подгонка canvas под экран (с учётом плавающих панелей) ===
+// === Подгонка canvas под экран (с учётом открытой шторки) ===
 function fitCanvasToStage() {
   const stage = document.querySelector('.stage-area');
   if (!stage || !canvas.width) return;
@@ -272,11 +405,35 @@ function fitCanvasToStage() {
   if (rect.width <= 0 || rect.height <= 0) return;
 
   const padX = 10;
-  const padTop = 108;   // топбар + полоса миниатюр
-  const padBottom = 138; // нижний тулбар + плавающие кнопки
+
+  // Верхняя занятая зона: топбар + полоса миниатюр
+  let topOccupied = 96;
+  const thumbBar = document.querySelector('.thumb-bar');
+  if (thumbBar && !thumbBar.classList.contains('hidden') && editorPanel && !editorPanel.classList.contains('hidden')) {
+    const tbRect = thumbBar.getBoundingClientRect();
+    topOccupied = Math.max(84, tbRect.bottom - rect.top + 10);
+  }
+
+  // Нижняя занятая зона: открытая шторка или нижний тулбар
+  let bottomOccupied = 112;
+  if (dockBody && !dockBody.classList.contains('hidden')) {
+    const sheetRect = dockBody.getBoundingClientRect();
+    if (sheetRect.height > 0) {
+      bottomOccupied = Math.max(60, rect.bottom - sheetRect.top + 10);
+    }
+  } else {
+    const toolbar = document.querySelector('.bottom-toolbar');
+    if (toolbar) {
+      const tRect = toolbar.getBoundingClientRect();
+      bottomOccupied = Math.max(90, rect.bottom - tRect.top + 10);
+    }
+  }
+
+  stage.style.paddingTop = topOccupied + 'px';
+  stage.style.paddingBottom = bottomOccupied + 'px';
 
   const availW = Math.max(1, rect.width - padX * 2);
-  const availH = Math.max(1, rect.height - padTop - padBottom);
+  const availH = Math.max(1, rect.height - topOccupied - bottomOccupied);
 
   const aspect = canvas.width / canvas.height;
   let w = availW;
@@ -291,12 +448,18 @@ function fitCanvasToStage() {
 }
 
 if (window.ResizeObserver) {
+  const ro = new ResizeObserver(() => fitCanvasToStage());
   const stage = document.querySelector('.stage-area');
-  if (stage) {
-    const ro = new ResizeObserver(() => fitCanvasToStage());
-    ro.observe(stage);
-  }
+  if (stage) ro.observe(stage);
+  const tb = document.querySelector('.thumb-bar');
+  if (tb) ro.observe(tb);
+  if (dockBody) ro.observe(dockBody);
 }
+
+if (dockBody) {
+  dockBody.addEventListener('animationend', () => fitCanvasToStage());
+}
+
 window.addEventListener('resize', fitCanvasToStage);
 window.addEventListener('orientationchange', () => setTimeout(fitCanvasToStage, 150));
 
@@ -304,8 +467,22 @@ function updateScreenMode() {
   const hasPhotos = photos.length > 0;
   uploadSection.classList.toggle('hidden', hasPhotos);
   editorPanel.classList.toggle('hidden', !hasPhotos);
+
+  if (!hasPhotos) {
+    activePanelName = null;
+    sheetMinimized = false;
+    if (dockBody) dockBody.classList.add('hidden');
+    if (reopenSheetBtn) reopenSheetBtn.classList.add('hidden');
+    if (appRoot) appRoot.classList.remove('sheet-minimized');
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+    Object.keys(panels).forEach(k => panels[k].classList.add('hidden'));
+  }
+
   updateUndoButtonUI();
-  if (hasPhotos) requestAnimationFrame(fitCanvasToStage);
+  if (hasPhotos) {
+    requestAnimationFrame(fitCanvasToStage);
+    setTimeout(fitCanvasToStage, 280);
+  }
 }
 
 function createDefaultEffects() {
@@ -1118,7 +1295,6 @@ function flipSelectedPhoto() {
 if (duplicateSideBtn) duplicateSideBtn.addEventListener('click', duplicateSelectedPhoto);
 if (flipSideBtn) flipSideBtn.addEventListener('click', flipSelectedPhoto);
 
-// Layers menu
 if (layersBtn) {
   layersBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1210,7 +1386,6 @@ bgInput.addEventListener('change', async (e) => {
   renderAll();
 });
 
-// === Рамка: toggle-кнопка ===
 function updateFrameToggleUI() {
   if (!frameToggleBtn) return;
   frameToggleBtn.classList.toggle('active', frameEnabled);
@@ -1293,6 +1468,8 @@ function scheduleEffectRebuildAndRender() {
       } finally { hideLoading(); }
     }, 100);
   } else {
+    clearTimeout(effectRebuildTimer);
+    hideLoading();
     rebuildPhotoRender(p);
     updateThumbsUI();
     scheduleRender();
@@ -1366,7 +1543,6 @@ applyEffectsAllBtn.addEventListener('click', () => {
   }
 });
 
-// --- Масштаб / прозрачность / поворот через слайдеры ---
 function applyPhotoScale(idx, newScale) {
   const p = photos[idx];
   if (!p) return;
@@ -2154,7 +2330,7 @@ function drawCustomScene(c, W, H) {
   c.restore();
 }
 
-// --- Геометрия выбранного фото ---
+// --- Геометрия ---
 function localToWorld(p, lx, ly) {
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h / 2;
@@ -2177,12 +2353,10 @@ function worldToLocal(p, wx, wy) {
   };
 }
 
-// === OVERLAY: рамка выделения как в CapCut ===
 function drawOverlay() {
   octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
   if (!photos.length) return;
 
-  // Зелёная пунктирная рамка выбранного первого фото в режиме "Местами"
   if (swapFirstIndex !== null && photos[swapFirstIndex]) {
     const p = photos[swapFirstIndex];
     const hw = p.w / 2, hh = p.h / 2;
@@ -2204,7 +2378,6 @@ function drawOverlay() {
     octx.restore();
   }
 
-  // Рамка с ручками для выбранного фото
   const p = photos[selectedIndex];
   if (p) {
     const hw = p.w / 2, hh = p.h / 2;
@@ -2217,7 +2390,6 @@ function drawOverlay() {
 
     octx.save();
 
-    // Контур рамки
     octx.strokeStyle = 'rgba(255,255,255,0.88)';
     octx.lineWidth = 2.5;
     octx.beginPath();
@@ -2228,12 +2400,11 @@ function drawOverlay() {
     octx.closePath();
     octx.stroke();
 
-    // Боковые "капсулы" на серединах сторон
     const edges = [
-      { pt: localToWorld(p, 0, -hh), vertical: false }, // top
-      { pt: localToWorld(p, 0,  hh), vertical: false }, // bottom
-      { pt: localToWorld(p, -hw, 0), vertical: true },  // left
-      { pt: localToWorld(p,  hw, 0), vertical: true }   // right
+      { pt: localToWorld(p, 0, -hh), vertical: false },
+      { pt: localToWorld(p, 0,  hh), vertical: false },
+      { pt: localToWorld(p, -hw, 0), vertical: true },
+      { pt: localToWorld(p,  hw, 0), vertical: true }
     ];
     edges.forEach(({ pt, vertical }) => {
       octx.save();
@@ -2250,7 +2421,6 @@ function drawOverlay() {
       octx.restore();
     });
 
-    // Ножка + кнопка поворота
     const rotBottom = localToWorld(p, 0, hh);
     const rotHandle = localToWorld(p, 0, hh + ROTATE_OFFSET);
 
@@ -2272,7 +2442,6 @@ function drawOverlay() {
     octx.strokeStyle = 'rgba(0,0,0,0.35)';
     octx.stroke();
 
-    // Иконка поворота внутри
     octx.strokeStyle = '#111';
     octx.lineWidth = 3.2;
     octx.beginPath();
@@ -2287,7 +2456,6 @@ function drawOverlay() {
     octx.fill();
     octx.restore();
 
-    // Угловые кружки
     [tl, tr, br, bl].forEach(c => {
       octx.beginPath();
       octx.arc(c.x, c.y, HANDLE_R, 0, Math.PI * 2);
@@ -2301,7 +2469,6 @@ function drawOverlay() {
     octx.restore();
   }
 
-  // Линии прилипания (snap)
   if (activeSnap) {
     octx.save();
     octx.strokeStyle = '#22c55e';
@@ -2319,7 +2486,6 @@ function drawOverlay() {
   }
 }
 
-// --- Координаты и hit-test ---
 function getCanvasPoint(clientX, clientY) {
   const rect = overlayCanvas.getBoundingClientRect();
   return {
@@ -2342,11 +2508,9 @@ function hitTestHandle(p, pt) {
   const local = worldToLocal(p, pt.x, pt.y);
   const hw = p.w / 2, hh = p.h / 2;
 
-  // Кнопка поворота
   const rotDist = Math.hypot(local.x, local.y - (hh + ROTATE_OFFSET));
   if (rotDist <= HANDLE_HIT * 1.15) return { type: 'rotate' };
 
-  // Углы
   const corners = [
     { x: -hw, y: -hh }, { x: hw, y: -hh },
     { x: -hw, y: hh },  { x: hw, y: hh }
@@ -2355,7 +2519,6 @@ function hitTestHandle(p, pt) {
     if (Math.hypot(local.x - c.x, local.y - c.y) <= HANDLE_HIT) return { type: 'scale' };
   }
 
-  // Середины сторон
   const edges = [
     { x: 0, y: -hh }, { x: 0, y: hh },
     { x: -hw, y: 0 }, { x: hw, y: 0 }
@@ -2367,7 +2530,6 @@ function hitTestHandle(p, pt) {
   return null;
 }
 
-// --- Жесты ---
 function startMoveGesture(idx, pt) {
   const p = photos[idx];
   if (!p) return;
@@ -2573,7 +2735,6 @@ function endGesture() {
   drawOverlay();
 }
 
-// Touch events
 overlayCanvas.addEventListener('touchstart', (e) => {
   if (!photos.length) return;
 
@@ -2663,7 +2824,6 @@ overlayCanvas.addEventListener('touchcancel', (e) => {
   if (e.touches.length === 0) endGesture();
 });
 
-// Mouse events (desktop)
 overlayCanvas.addEventListener('mousedown', (e) => {
   if (!photos.length) return;
   const pt = getCanvasPoint(e.clientX, e.clientY);
