@@ -41,6 +41,14 @@
         <div class="upload-title">Добавить фотографии</div>
         <div class="upload-sub">От 1 до 10 фото · без обрезки</div>
       </label>
+
+      <div id="historySection" class="history-section hidden">
+        <div class="history-head">
+          <span class="history-title">История работ</span>
+          <button id="clearHistoryBtn" class="history-clear" type="button">Очистить всё</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </div>
     </section>
 
     <main id="editorPanel" class="editor-workspace hidden">
@@ -180,7 +188,6 @@
                 <button id="layerUpBtn" class="action-btn" type="button">↑ Вверх</button>
                 <button id="layerDownBtn" class="action-btn" type="button">↓ Вниз</button>
                 <button id="autoLayoutBtn" class="action-btn" type="button">▦ Сетка</button>
-                <button id="undoActionBtnLegacy" class="action-btn hidden" type="button"></button>
               </div>
 
               <div id="editorHint" class="hint">Тяни фото пальцем · 2 пальца — масштаб и поворот · кружки по углам — размер</div>
