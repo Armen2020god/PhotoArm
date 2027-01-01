@@ -146,7 +146,6 @@ const panels = {
   frame: document.getElementById('panel-frame')
 };
 
-// Новые элементы для сворачивания/возврата шторки
 const hideSheetBtn = document.getElementById('hideSheetBtn');
 const reopenSheetBtn = document.getElementById('reopenSheetBtn');
 const reopenSheetText = document.getElementById('reopenSheetText');
@@ -159,7 +158,6 @@ const PANEL_TITLES = {
   frame: 'Рамка и фон'
 };
 
-// Плавающие кнопки
 const undoActionBtn = document.getElementById('undoActionBtn');
 const redoActionBtn = document.getElementById('redoActionBtn');
 const duplicateSideBtn = document.getElementById('duplicateSideBtn');
@@ -171,7 +169,7 @@ const menuLayerDown = document.getElementById('menuLayerDown');
 const menuDuplicate = document.getElementById('menuDuplicate');
 const menuDelete = document.getElementById('menuDelete');
 
-// === ТАБЫ / ШТОРКА: toggle-логика ===
+// === ТАБЫ / ШТОРКА ===
 let activePanelName = null;
 let sheetMinimized = false;
 
@@ -189,7 +187,7 @@ function setActivePanel(name, options = {}) {
     if (reopenSheetBtn) reopenSheetBtn.classList.add('hidden');
     if (appRoot) appRoot.classList.remove('sheet-minimized');
 
-    requestAnimationFrame(fitCanvasToStage);
+    fitCanvasToStage();
     setTimeout(fitCanvasToStage, 260);
     return;
   }
@@ -222,7 +220,7 @@ function setActivePanel(name, options = {}) {
     appRoot.classList.toggle('sheet-minimized', minimize);
   }
 
-  requestAnimationFrame(fitCanvasToStage);
+  fitCanvasToStage();
   setTimeout(fitCanvasToStage, 280);
 }
 
@@ -265,14 +263,12 @@ dockTabs.addEventListener('click', (e) => {
   if (!name) return;
 
   if (activePanelName === name) {
-    // Повторный тап по активной вкладке: свернуть/развернуть шторку
     setActivePanel(name, { minimize: !sheetMinimized });
   } else {
     setActivePanel(name, { minimize: false });
   }
 });
 
-// Скрытие шторки кнопкой "Скрыть"
 if (hideSheetBtn) {
   hideSheetBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -282,12 +278,11 @@ if (hideSheetBtn) {
       if (dockBody) dockBody.classList.add('hidden');
       if (reopenSheetBtn) reopenSheetBtn.classList.add('hidden');
       if (appRoot) appRoot.classList.remove('sheet-minimized');
-      requestAnimationFrame(fitCanvasToStage);
+      fitCanvasToStage();
     }
   });
 }
 
-// Возврат шторки
 if (reopenSheetBtn) {
   reopenSheetBtn.addEventListener('click', () => {
     if (activePanelName) {
@@ -298,7 +293,6 @@ if (reopenSheetBtn) {
   });
 }
 
-// Сворачивание целых панелей (Правка / Эффекты / Рамка)
 document.querySelectorAll('.panel-collapse-btn').forEach(btn => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -309,12 +303,11 @@ document.querySelectorAll('.panel-collapse-btn').forEach(btn => {
     const collapsed = panel.classList.toggle('panel-collapsed');
     btn.textContent = collapsed ? '▸ Развернуть' : '▾ Свернуть';
 
-    requestAnimationFrame(fitCanvasToStage);
+    fitCanvasToStage();
     setTimeout(fitCanvasToStage, 260);
   });
 });
 
-// Сворачивание подблоков (Рамка вокруг фото, Формат, Стиль, Фон, Пресеты, Ручная настройка)
 document.querySelectorAll('.sub-toggle').forEach(toggle => {
   toggle.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -322,30 +315,28 @@ document.querySelectorAll('.sub-toggle').forEach(toggle => {
     if (!block) return;
 
     block.classList.toggle('collapsed');
-    requestAnimationFrame(fitCanvasToStage);
+    fitCanvasToStage();
     setTimeout(fitCanvasToStage, 260);
   });
 });
 
-// Сворачивание отдельных слайдеров в «Правка»
 document.querySelectorAll('.c-slider-head').forEach(head => {
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     const slider = head.closest('.c-slider');
     if (!slider) return;
     slider.classList.toggle('collapsed');
-    requestAnimationFrame(fitCanvasToStage);
+    fitCanvasToStage();
   });
 });
 
-// Сворачивание отдельных ползунков эффектов
 document.querySelectorAll('.adjust-head').forEach(head => {
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     const item = head.closest('.adjust-item');
     if (!item) return;
     item.classList.toggle('collapsed');
-    requestAnimationFrame(fitCanvasToStage);
+    fitCanvasToStage();
   });
 });
 
@@ -356,8 +347,11 @@ const STAGE_H = 1500;
 const SNAP_GAP = 16;
 const SNAP_THRESHOLD = 28;
 const MAX_EFFECT_DIM = 900;
+const HEAVY_EFFECT_DIM = 720;
 const MAX_UNDO = 30;
 const HEAVY_PRESETS = new Set(['anime', 'cartoon', 'dreamy']);
+const MAX_FILE_SIZE = 15 * 1024 * 1024;
+const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i;
 
 const HANDLE_R = 22;
 const HANDLE_HIT = 42;
@@ -368,6 +362,8 @@ let photos = [];
 let customFrameImg = null;
 let customFrameHole = null;
 let customBgImg = null;
+let customFrameDataUrl = null;
+let customBgDataUrl = null;
 let currentBg = 'default';
 let currentTemplate = 'polaroid';
 let selectedIndex = 0;
@@ -388,6 +384,14 @@ let sliderGestureActive = false;
 let sliderGestureTimer = null;
 let effectRebuildTimer = null;
 
+// --- История (состояние) ---
+let historyDbPromise = null;
+let currentProjectId = null;
+let historyAutosaveTimer = null;
+let autosaveInFlight = false;
+let saveAgain = false;
+let suppressAutosave = false;
+
 const maskCanvas = document.createElement('canvas');
 const maskCtx = maskCanvas.getContext('2d');
 const frameCanvas = document.createElement('canvas');
@@ -397,8 +401,15 @@ const borderMaskCtx = borderMaskCanvas.getContext('2d');
 const finalCanvas = document.createElement('canvas');
 const finalCtx = finalCanvas.getContext('2d');
 
-// === Подгонка canvas под экран (с учётом открытой шторки) ===
+// === Подгонка canvas под экран (rAF-коалесцинг) ===
+let fitQueued = false;
 function fitCanvasToStage() {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(doFitCanvasToStage);
+}
+function doFitCanvasToStage() {
+  fitQueued = false;
   const stage = document.querySelector('.stage-area');
   if (!stage || !canvas.width) return;
   const rect = stage.getBoundingClientRect();
@@ -406,7 +417,6 @@ function fitCanvasToStage() {
 
   const padX = 10;
 
-  // Верхняя занятая зона: топбар + полоса миниатюр
   let topOccupied = 96;
   const thumbBar = document.querySelector('.thumb-bar');
   if (thumbBar && !thumbBar.classList.contains('hidden') && editorPanel && !editorPanel.classList.contains('hidden')) {
@@ -414,7 +424,6 @@ function fitCanvasToStage() {
     topOccupied = Math.max(84, tbRect.bottom - rect.top + 10);
   }
 
-  // Нижняя занятая зона: открытая шторка или нижний тулбар
   let bottomOccupied = 112;
   if (dockBody && !dockBody.classList.contains('hidden')) {
     const sheetRect = dockBody.getBoundingClientRect();
@@ -476,11 +485,12 @@ function updateScreenMode() {
     if (appRoot) appRoot.classList.remove('sheet-minimized');
     document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
     Object.keys(panels).forEach(k => panels[k].classList.add('hidden'));
+    renderHistoryList();
   }
 
   updateUndoButtonUI();
   if (hasPhotos) {
-    requestAnimationFrame(fitCanvasToStage);
+    fitCanvasToStage();
     setTimeout(fitCanvasToStage, 280);
   }
 }
@@ -530,6 +540,34 @@ function applyScanlinesToCtx(x, w, h, alpha = 0.18, step = 4) {
     x.fillRect(0, y, w, Math.max(1, Math.floor(step / 2)));
   }
   x.restore();
+}
+
+// Детерминированный PRNG (mulberry32) для glitch/vhs
+function hashString(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function getGlitchRng(p) {
+  const e = p.effects || {};
+  const url = p.dataUrl || '';
+  const key = url.length + '|' + url.slice(-48) + '|' + (e.preset || 'none') + '|' +
+    e.brightness + '|' + e.contrast + '|' + e.saturation + '|' + e.hue + '|' + e.blur;
+  return makeRng(hashString(key));
 }
 
 function applyAnimeEffect(targetCtx, srcCanvas, w, h) {
@@ -675,7 +713,9 @@ function rebuildPhotoRender(p) {
 
   const srcW = p.img.width || p.img.naturalWidth || 800;
   const srcH = p.img.height || p.img.naturalHeight || 800;
-  const sc = Math.min(1, MAX_EFFECT_DIM / Math.max(srcW, srcH));
+  const preset = e.preset || 'none';
+  const dimLimit = (preset === 'anime' || preset === 'cartoon') ? HEAVY_EFFECT_DIM : MAX_EFFECT_DIM;
+  const sc = Math.min(1, dimLimit / Math.max(srcW, srcH));
   const w = Math.max(1, Math.round(srcW * sc));
   const h = Math.max(1, Math.round(srcH * sc));
 
@@ -691,7 +731,8 @@ function rebuildPhotoRender(p) {
     x.drawImage(p.img, 0, 0, w, h);
   }
 
-  const preset = e.preset || 'none';
+  const needRng = (preset === 'vhs' || preset === 'glitch');
+  const rng = needRng ? getGlitchRng(p) : null;
 
   if (preset !== 'none') {
     if (preset === 'anime') {
@@ -850,9 +891,9 @@ function rebuildPhotoRender(p) {
       if (preset === 'glitch') {
         const slices = 10;
         for (let s = 0; s < slices; s++) {
-          const sy = Math.floor(Math.random() * h);
-          const sh = Math.floor(Math.random() * (h * 0.06)) + 8;
-          const dx = Math.floor((Math.random() - 0.5) * w * 0.08);
+          const sy = Math.floor(rng() * h);
+          const sh = Math.floor(rng() * (h * 0.06)) + 8;
+          const dx = Math.floor((rng() - 0.5) * w * 0.08);
           for (let y = sy; y < Math.min(h, sy + sh); y++) {
             for (let gx = 0; gx < w; gx++) {
               const i = (y * w + gx) * 4;
@@ -918,7 +959,7 @@ function rebuildPhotoRender(p) {
           b = 255 * (1 - t * 0.2);
         } else if (preset === 'vhs' || preset === 'glitch') {
           r = (r - 128) * 1.08 + 128; g = (g - 128) * 1.04 + 128; b = (b - 128) * 1.12 + 128;
-          const n = (Math.random() - 0.5) * 26;
+          const n = (rng() - 0.5) * 26;
           r += n; g += n; b += n;
         }
         data[i] = clamp255(r); data[i + 1] = clamp255(g); data[i + 2] = clamp255(b); data[i + 3] = 255;
@@ -954,7 +995,8 @@ function captureSnapshot() {
     selectedIndex, currentTemplate, currentBg,
     mode: currentModeValue,
     frameEnabled,
-    customFrameImg, customFrameHole, customBgImg
+    customFrameImg, customFrameHole, customBgImg,
+    customFrameDataUrl, customBgDataUrl
   };
 }
 
@@ -987,10 +1029,13 @@ function restoreSnapshot(snap) {
   customFrameImg = snap.customFrameImg;
   customFrameHole = snap.customFrameHole;
   customBgImg = snap.customBgImg;
+  customFrameDataUrl = snap.customFrameDataUrl || null;
+  customBgDataUrl = snap.customBgDataUrl || null;
 
   currentModeValue = snap.mode;
   const modeRadio = document.querySelector(`input[name="mode"][value="${snap.mode}"]`);
   if (modeRadio) modeRadio.checked = true;
+  updateSegmentUI();
 
   document.querySelectorAll('.tpl-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.tpl === currentTemplate);
@@ -1067,10 +1112,28 @@ window.addEventListener('keydown', (e) => {
 });
 
 // --- Загрузка фото ---
+function isAcceptableImageFile(file) {
+  if (!file) return false;
+  if (file.size > MAX_FILE_SIZE) return false;
+  const typeOk = /^image\//i.test(file.type || '') || ALLOWED_IMAGE_EXT.test(file.name || '');
+  return typeOk;
+}
+
 async function loadPhotosFromFiles(files, append = false) {
+  const arr = Array.from(files || []);
+  const valid = [];
+  let skipped = 0;
+  for (const f of arr) {
+    if (!isAcceptableImageFile(f)) { skipped++; continue; }
+    valid.push(f);
+  }
+
   const maxAllowed = append ? Math.max(0, MAX_PHOTOS - photos.length) : MAX_PHOTOS;
-  const list = Array.from(files || []).slice(0, maxAllowed);
-  if (!list.length) return;
+  const list = valid.slice(0, maxAllowed);
+  if (!list.length) {
+    if (skipped) statusMsg.textContent = "Файлы не подходят (тип или размер > 15 МБ)";
+    return;
+  }
 
   statusMsg.textContent = "Загружаю фотографии...";
 
@@ -1094,8 +1157,31 @@ async function loadPhotosFromFiles(files, append = false) {
 
   if (photos.length) pushUndoSnapshot();
 
-  if (append) photos = photos.concat(loaded);
-  else { photos = loaded; selectedIndex = 0; }
+  if (append) {
+    photos = photos.concat(loaded);
+  } else {
+    photos = loaded;
+    selectedIndex = 0;
+    // Новая работа — сброс привязки к истории и пользовательских рамок/фонов
+    currentProjectId = null;
+    customFrameDataUrl = null;
+    customBgDataUrl = null;
+    customFrameImg = null;
+    customFrameHole = null;
+    customBgImg = null;
+    if (currentTemplate === 'custom') {
+      currentTemplate = 'polaroid';
+      document.querySelectorAll('.tpl-btn').forEach(b =>
+        b.classList.toggle('active', b.dataset.tpl === 'polaroid'));
+      customFrameBox.classList.add('hidden');
+    }
+    if (currentBg === 'custom') {
+      currentBg = 'default';
+      document.querySelectorAll('.bg-btn').forEach(b =>
+        b.classList.toggle('active', b.dataset.bg === 'default'));
+      bgStatus.textContent = 'Фон берётся из выбранного шаблона';
+    }
+  }
 
   swapMode = false;
   swapFirstIndex = null;
@@ -1108,7 +1194,7 @@ async function loadPhotosFromFiles(files, append = false) {
   renderAll();
   updateUndoButtonUI();
 
-  statusMsg.textContent = `Загружено: ${photos.length}`;
+  statusMsg.textContent = `Загружено: ${photos.length}` + (skipped ? ` · пропущено: ${skipped}` : '');
 }
 
 fileInput.addEventListener('change', async (e) => {
@@ -1125,6 +1211,10 @@ replaceInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   replaceInput.value = '';
   if (!file || !photos.length) return;
+  if (!isAcceptableImageFile(file)) {
+    statusMsg.textContent = "Файл не подходит (тип или размер > 15 МБ)";
+    return;
+  }
   try {
     const dataUrl = await fileToDataUrl(file);
     const img = await loadImageFromSrc(dataUrl);
@@ -1134,6 +1224,8 @@ replaceInput.addEventListener('change', async (e) => {
     const cy = p.y + p.h / 2;
     p.img = img;
     p.dataUrl = dataUrl;
+    p._histDataUrl = null;
+    p._histSourceUrl = null;
     p.aspect = img.width / img.height;
     p.renderImg = img;
     rebuildPhotoRender(p);
@@ -1271,6 +1363,8 @@ function duplicateSelectedPhoto() {
   const copy = {
     ...src,
     effects: cloneEffects(src.effects),
+    _histDataUrl: null,
+    _histSourceUrl: null,
     x: src.x + 36,
     y: src.y + 36
   };
@@ -1324,10 +1418,18 @@ if (menuDelete) menuDelete.addEventListener('click', () => {
 });
 
 // --- Формат ---
+function updateSegmentUI() {
+  document.querySelectorAll('.segment-item').forEach(lbl => {
+    const inp = lbl.querySelector('input');
+    lbl.classList.toggle('active', !!(inp && inp.checked));
+  });
+}
+
 document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', () => {
     pushUndoSnapshot();
     currentModeValue = getCurrentModeValue();
+    updateSegmentUI();
     autoArrangePhotos();
     updatePhotoEditorUI();
     renderAll();
@@ -1354,7 +1456,8 @@ frameInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   pushUndoSnapshot();
-  customFrameImg = await loadImageFromFile(file);
+  customFrameDataUrl = await fileToDataUrl(file);
+  customFrameImg = await loadImageFromSrc(customFrameDataUrl);
   customFrameHole = detectTransparentHole(customFrameImg);
   frameStatus.textContent = `Загружена: ${file.name} (${customFrameImg.width}×${customFrameImg.height})`;
   renderAll();
@@ -1379,7 +1482,8 @@ bgInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   pushUndoSnapshot();
-  customBgImg = await loadImageFromFile(file);
+  customBgDataUrl = await fileToDataUrl(file);
+  customBgImg = await loadImageFromSrc(customBgDataUrl);
   currentBg = 'custom';
   document.querySelectorAll('.bg-btn').forEach(b => b.classList.remove('active'));
   bgStatus.textContent = `Свой фон: ${file.name} (${customBgImg.width}×${customBgImg.height})`;
@@ -1991,6 +2095,8 @@ cropApplyBtn.addEventListener('click', () => {
 
   photoRef.img = outCanvas;
   photoRef.dataUrl = outCanvas.toDataURL('image/jpeg', 0.88);
+  photoRef._histDataUrl = null;
+  photoRef._histSourceUrl = null;
   photoRef.aspect = outW / outH;
   photoRef.rotation = 0;
   photoRef.flipX = false;
@@ -2025,10 +2131,14 @@ function scheduleRender() {
 function renderAll() {
   if (!photos.length) return;
 
-  canvas.width = STAGE_W;
-  canvas.height = STAGE_H;
-  overlayCanvas.width = STAGE_W;
-  overlayCanvas.height = STAGE_H;
+  if (canvas.width !== STAGE_W || canvas.height !== STAGE_H) {
+    canvas.width = STAGE_W;
+    canvas.height = STAGE_H;
+  }
+  if (overlayCanvas.width !== STAGE_W || overlayCanvas.height !== STAGE_H) {
+    overlayCanvas.width = STAGE_W;
+    overlayCanvas.height = STAGE_H;
+  }
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, STAGE_W, STAGE_H);
@@ -2049,6 +2159,7 @@ function renderAll() {
 
   drawOverlay();
   fitCanvasToStage();
+  scheduleHistoryAutosave();
 }
 
 function drawPresetBackground(c, W, H, bgId) {
@@ -2939,6 +3050,7 @@ function renderFinalCenteredCanvas() {
 downloadBtn.addEventListener('click', () => {
   if (!photos.length) return;
   renderFinalCenteredCanvas();
+  saveCurrentProjectToHistory();
   const dataUrl = finalCanvas.toDataURL('image/jpeg', 0.92);
   showSaveModal(dataUrl);
 });
@@ -2951,22 +3063,41 @@ function showSaveModal(dataUrl) {
   overlay.id = 'saveModalOverlay';
   overlay.className = 'save-overlay';
 
-  overlay.innerHTML = `
-    <div class="save-sheet">
-      <div class="save-title">Фото готово</div>
-      <div class="save-desc">Итоговое фото отцентрировано. Нажми «Сохранить в галерею» — оно придёт в чат бота.</div>
-      <img class="save-preview" src="${dataUrl}">
-      <div class="save-status" id="modalStatus"></div>
-      <button class="save-btn-primary" id="saveGalleryBtn" type="button">Сохранить в галерею</button>
-      <button class="save-btn-secondary" id="closeModalBtn" type="button">Закрыть</button>
-    </div>
-  `;
+  const sheet = document.createElement('div');
+  sheet.className = 'save-sheet';
 
+  const title = document.createElement('div');
+  title.className = 'save-title';
+  title.textContent = 'Фото готово';
+
+  const desc = document.createElement('div');
+  desc.className = 'save-desc';
+  desc.textContent = 'Итоговое фото отцентрировано. Нажми «Сохранить в галерею» — оно придёт в чат бота.';
+
+  const preview = document.createElement('img');
+  preview.className = 'save-preview';
+  preview.src = dataUrl;
+  preview.alt = 'Предпросмотр';
+
+  const modalStatus = document.createElement('div');
+  modalStatus.className = 'save-status';
+  modalStatus.id = 'modalStatus';
+
+  const saveGalleryBtn = document.createElement('button');
+  saveGalleryBtn.className = 'save-btn-primary';
+  saveGalleryBtn.id = 'saveGalleryBtn';
+  saveGalleryBtn.type = 'button';
+  saveGalleryBtn.textContent = 'Сохранить в галерею';
+
+  const closeModalBtn = document.createElement('button');
+  closeModalBtn.className = 'save-btn-secondary';
+  closeModalBtn.id = 'closeModalBtn';
+  closeModalBtn.type = 'button';
+  closeModalBtn.textContent = 'Закрыть';
+
+  sheet.append(title, desc, preview, modalStatus, saveGalleryBtn, closeModalBtn);
+  overlay.appendChild(sheet);
   document.body.appendChild(overlay);
-
-  const modalStatus = document.getElementById('modalStatus');
-  const saveGalleryBtn = document.getElementById('saveGalleryBtn');
-  const closeModalBtn = document.getElementById('closeModalBtn');
 
   saveGalleryBtn.addEventListener('click', async () => {
     if (saveGalleryBtn.disabled) return;
@@ -2991,9 +3122,11 @@ function showSaveModal(dataUrl) {
           return;
         } else {
           modalStatus.textContent = "Ошибка: " + (json.message || "неизвестно");
+          saveGalleryBtn.textContent = "Сохранить в галерею";
         }
       } catch (err) {
         modalStatus.textContent = "Сервер не ответил. Пробую другой способ...";
+        saveGalleryBtn.textContent = "Сохранить в галерею";
       }
     }
 
@@ -3020,13 +3153,24 @@ function showSaveModal(dataUrl) {
 
 // --- Утилиты ---
 function detectTransparentHole(img) {
-  const c = document.createElement('canvas');
-  c.width = img.width;
-  c.height = img.height;
-  const x = c.getContext('2d');
-  x.drawImage(img, 0, 0);
+  const origW = img.width || img.naturalWidth || 0;
+  const origH = img.height || img.naturalHeight || 0;
+  if (!origW || !origH) {
+    return { x: 0, y: 0, w: 100, h: 100 };
+  }
 
-  const w = c.width, h = c.height;
+  // Даунскейл до 512px — чтобы не вешать UI на 4K-PNG
+  const MAX_SIDE = 512;
+  const sc = Math.min(1, MAX_SIDE / Math.max(origW, origH));
+  const w = Math.max(1, Math.round(origW * sc));
+  const h = Math.max(1, Math.round(origH * sc));
+
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(img, 0, 0, w, h);
+
   const data = x.getImageData(0, 0, w, h).data;
   const alphaAt = (px, py) => data[(py * w + px) * 4 + 3];
 
@@ -3069,13 +3213,18 @@ function detectTransparentHole(img) {
   }
 
   if (count > (w * h * 0.05)) {
-    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+    return {
+      x: Math.max(0, Math.round(minX / sc)),
+      y: Math.max(0, Math.round(minY / sc)),
+      w: Math.max(1, Math.round((maxX - minX + 1) / sc)),
+      h: Math.max(1, Math.round((maxY - minY + 1) / sc))
+    };
   }
   return {
-    x: Math.round(w * 0.08),
-    y: Math.round(h * 0.08),
-    w: Math.round(w * 0.84),
-    h: Math.round(h * 0.84)
+    x: Math.round(origW * 0.08),
+    y: Math.round(origH * 0.08),
+    w: Math.round(origW * 0.84),
+    h: Math.round(origH * 0.84)
   };
 }
 
@@ -3122,6 +3271,386 @@ function loadImageFromSrc(src) {
   });
 }
 
+// ============================================================
+//  ИСТОРИЯ РАБОТ (IndexedDB)
+// ============================================================
+const HISTORY_DB = 'photoStudioDB_v1';
+const HISTORY_STORE_META = 'projects';
+const HISTORY_STORE_STATE = 'states';
+const MAX_HISTORY = 20;
+
+function openHistoryDB() {
+  if (historyDbPromise) return historyDbPromise;
+  historyDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(HISTORY_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(HISTORY_STORE_META)) {
+        const s = db.createObjectStore(HISTORY_STORE_META, { keyPath: 'id' });
+        s.createIndex('updatedAt', 'updatedAt');
+      }
+      if (!db.objectStoreNames.contains(HISTORY_STORE_STATE)) {
+        db.createObjectStore(HISTORY_STORE_STATE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return historyDbPromise;
+}
+
+async function historyList() {
+  const db = await openHistoryDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(HISTORY_STORE_META, 'readonly');
+    const req = tx.objectStore(HISTORY_STORE_META).getAll();
+    req.onsuccess = () => {
+      const arr = req.result || [];
+      arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      resolve(arr);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function historyGetMeta(id) {
+  const db = await openHistoryDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(HISTORY_STORE_META, 'readonly')
+      .objectStore(HISTORY_STORE_META).get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function historyGetState(id) {
+  const db = await openHistoryDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(HISTORY_STORE_STATE, 'readonly')
+      .objectStore(HISTORY_STORE_STATE).get(id);
+    req.onsuccess = () => resolve(req.result?.state || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function historyPut(meta, state) {
+  const db = await openHistoryDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([HISTORY_STORE_META, HISTORY_STORE_STATE], 'readwrite');
+    tx.objectStore(HISTORY_STORE_META).put(meta);
+    tx.objectStore(HISTORY_STORE_STATE).put({ id: meta.id, state });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function historyDelete(id) {
+  const db = await openHistoryDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([HISTORY_STORE_META, HISTORY_STORE_STATE], 'readwrite');
+    tx.objectStore(HISTORY_STORE_META).delete(id);
+    tx.objectStore(HISTORY_STORE_STATE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function trimHistory() {
+  const list = await historyList();
+  if (list.length <= MAX_HISTORY) return;
+  for (const m of list.slice(MAX_HISTORY)) await historyDelete(m.id);
+}
+
+async function downscaleDataUrl(dataUrl, maxSide, mime, quality) {
+  const img = await loadImageFromSrc(dataUrl);
+  const w0 = img.width || img.naturalWidth;
+  const h0 = img.height || img.naturalHeight;
+  const sc = Math.min(1, maxSide / Math.max(w0, h0));
+  if (sc >= 0.999) return dataUrl;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w0 * sc));
+  c.height = Math.max(1, Math.round(h0 * sc));
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL(mime, quality);
+}
+
+function buildHistoryThumb() {
+  if (!canvas.width || !canvas.height) return '';
+  const max = 240;
+  const sc = Math.min(1, max / Math.max(canvas.width, canvas.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(canvas.width * sc));
+  c.height = Math.max(1, Math.round(canvas.height * sc));
+  c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+  try { return c.toDataURL('image/jpeg', 0.8); } catch (e) { return ''; }
+}
+
+async function saveCurrentProjectToHistory() {
+  if (!photos.length) return;
+  if (suppressAutosave) return;
+  if (autosaveInFlight) { saveAgain = true; return; }
+  autosaveInFlight = true;
+  saveAgain = false;
+  try {
+    if (!currentProjectId) {
+      currentProjectId = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    }
+    const now = Date.now();
+    const prevMeta = await historyGetMeta(currentProjectId).catch(() => null);
+
+    const serializedPhotos = [];
+    for (const p of photos) {
+      let url = p._histDataUrl;
+      if (!url || p._histSourceUrl !== p.dataUrl) {
+        url = await downscaleDataUrl(p.dataUrl, 1600, 'image/jpeg', 0.84)
+          .catch(() => p.dataUrl);
+        p._histDataUrl = url;
+        p._histSourceUrl = p.dataUrl;
+      }
+      serializedPhotos.push({
+        dataUrl: url,
+        x: p.x, y: p.y, w: p.w, h: p.h,
+        baseW: p.baseW || p.w,
+        aspect: p.aspect,
+        scale: p.scale ?? 1,
+        opacity: p.opacity ?? 1,
+        rotation: p.rotation ?? 0,
+        flipX: !!p.flipX,
+        effects: cloneEffects(p.effects)
+      });
+    }
+
+    const state = {
+      photos: serializedPhotos,
+      selectedIndex,
+      currentTemplate,
+      currentBg,
+      frameEnabled,
+      mode: currentModeValue,
+      customFrameDataUrl: customFrameDataUrl || null,
+      customFrameHole: customFrameHole ? { ...customFrameHole } : null,
+      customBgDataUrl: customBgDataUrl || null
+    };
+
+    const meta = {
+      id: currentProjectId,
+      name: prevMeta?.name || `Работа ${new Date(now).toLocaleDateString('ru-RU')} ${new Date(now).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`,
+      createdAt: prevMeta?.createdAt || now,
+      updatedAt: now,
+      thumbnail: buildHistoryThumb() || prevMeta?.thumbnail || '',
+      photoCount: photos.length
+    };
+
+    await historyPut(meta, state);
+    await trimHistory();
+  } catch (e) {
+    console.warn('History save failed:', e);
+  } finally {
+    autosaveInFlight = false;
+    if (saveAgain) { saveAgain = false; saveCurrentProjectToHistory(); }
+  }
+}
+
+function scheduleHistoryAutosave() {
+  if (!photos.length || suppressAutosave) return;
+  clearTimeout(historyAutosaveTimer);
+  historyAutosaveTimer = setTimeout(() => { saveCurrentProjectToHistory(); }, 900);
+}
+
+function formatHistoryDate(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === today.toDateString()
+    ? time
+    : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + time;
+}
+
+async function renderHistoryList() {
+  const section = document.getElementById('historySection');
+  const container = document.getElementById('historyList');
+  if (!section || !container) return;
+
+  let list = [];
+  try { list = await historyList(); } catch (e) { list = []; }
+
+  if (!list.length) {
+    section.classList.add('hidden');
+    container.innerHTML = '';
+    return;
+  }
+  section.classList.remove('hidden');
+  container.innerHTML = '';
+
+  list.forEach(proj => {
+    const card = document.createElement('div');
+    card.className = 'history-card';
+
+    const img = document.createElement('img');
+    img.className = 'history-thumb';
+    img.src = proj.thumbnail || '';
+    img.alt = '';
+
+    const info = document.createElement('div');
+    info.className = 'history-info';
+    const name = document.createElement('div');
+    name.className = 'history-name';
+    name.textContent = proj.name;
+    const meta = document.createElement('div');
+    meta.className = 'history-meta';
+    meta.textContent = `${proj.photoCount} фото · ${formatHistoryDate(proj.updatedAt)}`;
+    info.append(name, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'history-actions';
+
+    const openBtn = document.createElement('button');
+    openBtn.className = 'history-btn open';
+    openBtn.type = 'button';
+    openBtn.textContent = 'Продолжить';
+    openBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      loadProjectFromHistory(proj.id);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'history-btn del';
+    delBtn.type = 'button';
+    delBtn.textContent = '✕';
+    delBtn.title = 'Удалить';
+    delBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await historyDelete(proj.id);
+      if (currentProjectId === proj.id) currentProjectId = null;
+      renderHistoryList();
+    });
+
+    actions.append(openBtn, delBtn);
+    card.append(img, info, actions);
+    card.addEventListener('click', () => loadProjectFromHistory(proj.id));
+    container.appendChild(card);
+  });
+}
+
+async function loadProjectFromHistory(id) {
+  const state = await historyGetState(id);
+  if (!state || !state.photos?.length) return;
+  showLoading('Загружаю работу...');
+  try {
+    currentProjectId = id;
+    suppressAutosave = true;
+
+    const loadedPhotos = [];
+    for (const sp of state.photos) {
+      const img = await loadImageFromSrc(sp.dataUrl);
+      const p = {
+        dataUrl: sp.dataUrl,
+        img,
+        renderImg: img,
+        aspect: sp.aspect || img.width / img.height,
+        scale: sp.scale ?? 1,
+        opacity: sp.opacity ?? 1,
+        rotation: sp.rotation ?? 0,
+        flipX: !!sp.flipX,
+        baseW: sp.baseW || sp.w || 200,
+        x: sp.x, y: sp.y, w: sp.w, h: sp.h,
+        effects: sp.effects ? { ...createDefaultEffects(), ...sp.effects } : createDefaultEffects(),
+        _histDataUrl: sp.dataUrl,
+        _histSourceUrl: sp.dataUrl
+      };
+      if (hasActiveEffects(p.effects)) rebuildPhotoRender(p);
+      loadedPhotos.push(p);
+    }
+
+    photos = loadedPhotos;
+    selectedIndex = Math.min(state.selectedIndex || 0, photos.length - 1);
+    currentTemplate = state.currentTemplate || 'polaroid';
+    currentBg = state.currentBg || 'default';
+    frameEnabled = !!state.frameEnabled;
+    currentModeValue = state.mode || 'frame';
+
+    customFrameDataUrl = state.customFrameDataUrl || null;
+    customBgDataUrl = state.customBgDataUrl || null;
+    customFrameImg = customFrameDataUrl ? await loadImageFromSrc(customFrameDataUrl) : null;
+    customFrameHole = state.customFrameHole ||
+      (customFrameImg ? detectTransparentHole(customFrameImg) : null);
+    customBgImg = customBgDataUrl ? await loadImageFromSrc(customBgDataUrl) : null;
+
+    swapMode = false;
+    swapFirstIndex = null;
+    dragState = null;
+    gestureState = null;
+    activeSnap = null;
+    undoStack = [];
+    redoStack = [];
+    updateUndoButtonUI();
+    updateSwapButtonUI();
+
+    const modeRadio = document.querySelector(`input[name="mode"][value="${currentModeValue}"]`);
+    if (modeRadio) modeRadio.checked = true;
+    updateSegmentUI();
+
+    document.querySelectorAll('.tpl-btn').forEach(b =>
+      b.classList.toggle('active', b.dataset.tpl === currentTemplate));
+    customFrameBox.classList.toggle('hidden', currentTemplate !== 'custom');
+    frameStatus.textContent = customFrameImg ? 'Загружена своя PNG-рамка' : 'PNG не выбран';
+
+    document.querySelectorAll('.bg-btn').forEach(b =>
+      b.classList.toggle('active', b.dataset.bg === currentBg));
+    bgStatus.textContent = customBgImg
+      ? 'Выбран свой фон'
+      : (currentBg === 'default' ? 'Фон берётся из выбранного шаблона' : 'Выбран готовый фон');
+
+    updateFrameToggleUI();
+    updateScreenMode();
+    updateThumbsUI();
+    updatePhotoEditorUI();
+    renderAll();
+    statusMsg.textContent = 'Работа загружена';
+  } catch (e) {
+    console.warn('History load failed:', e);
+    statusMsg.textContent = 'Не удалось загрузить работу';
+  } finally {
+    hideLoading();
+    setTimeout(() => { suppressAutosave = false; }, 200);
+  }
+}
+
+function askConfirm(text) {
+  return new Promise(resolve => {
+    if (typeof tg.showConfirm === 'function') {
+      try { tg.showConfirm(text, (ok) => resolve(!!ok)); return; } catch (e) {}
+    }
+    resolve(window.confirm(text));
+  });
+}
+
+const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+if (clearHistoryBtn) {
+  clearHistoryBtn.addEventListener('click', async () => {
+    const ok = await askConfirm('Удалить всю историю работ?');
+    if (!ok) return;
+    const list = await historyList();
+    for (const m of list) await historyDelete(m.id);
+    currentProjectId = null;
+    renderHistoryList();
+  });
+}
+
+window.addEventListener('pagehide', () => {
+  if (photos.length) saveCurrentProjectToHistory();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && photos.length) {
+    saveCurrentProjectToHistory();
+  }
+});
+
 // --- Инициализация ---
 currentModeValue = getCurrentModeValue();
+updateSegmentUI();
 updateScreenMode();
+renderHistoryList();
