@@ -81,7 +81,6 @@ button, input { font-family: inherit; }
 button { cursor: pointer; }
 .hidden { display: none !important; }
 
-/* ---------- App shell fullscreen ---------- */
 .app {
   position: relative;
   width: 100%;
@@ -92,7 +91,6 @@ button { cursor: pointer; }
   background: var(--stage);
 }
 
-/* ---------- Topbar floating ---------- */
 .topbar {
   position: absolute;
   top: 0;
@@ -164,7 +162,6 @@ html[data-theme="light"] .icon-btn {
 }
 .icon-btn:active { transform: scale(0.92); }
 
-/* Save button (cyan like reference) */
 .top-save-btn {
   display: inline-flex;
   align-items: center;
@@ -182,7 +179,6 @@ html[data-theme="light"] .icon-btn {
 .top-save-btn svg { width: 15px; height: 15px; }
 .top-save-btn:active { transform: scale(0.96); filter: brightness(0.94); }
 
-/* ---------- Upload screen ---------- */
 .upload-screen {
   position: absolute;
   inset: 0;
@@ -265,14 +261,12 @@ html[data-theme="light"] .upload-drop {
 .upload-sub { font-size: 12.5px; color: var(--muted); }
 html[data-theme="light"] .upload-title { color: var(--text); }
 
-/* ---------- Fullscreen workspace ---------- */
 .editor-workspace {
   position: absolute;
   inset: 0;
   overflow: hidden;
 }
 
-/* Floating thumbnail strip */
 .thumb-bar {
   position: absolute;
   top: calc(50px + env(safe-area-inset-top));
@@ -357,7 +351,6 @@ html[data-theme="light"] .thumb-add {
 .thumb-add:active { transform: scale(0.94); border-color: var(--accent); }
 .thumb-add input { display: none; }
 
-/* Stage fullscreen */
 .stage-area {
   position: absolute;
   inset: 0;
@@ -395,7 +388,6 @@ html[data-theme="light"] .thumb-add {
   cursor: grab;
 }
 
-/* Side circular buttons (like reference ❐ and ⇄) */
 .side-fab {
   position: absolute;
   top: 48%;
@@ -418,7 +410,6 @@ html[data-theme="light"] .thumb-add {
 .side-fab svg { width: 19px; height: 19px; }
 .side-fab:active { transform: translateY(-50%) scale(0.9); background: #fff; }
 
-/* Floating undo/redo bottom-left, layers bottom-right */
 .floating-history {
   position: absolute;
   bottom: calc(94px + env(safe-area-inset-bottom));
@@ -492,7 +483,6 @@ html[data-theme="light"] .float-icon-btn {
 .layers-menu button:active { background: rgba(255,255,255,0.1); }
 .layers-menu button.danger { color: #f87171; }
 
-/* Status toast */
 .status-text {
   position: absolute;
   bottom: calc(92px + env(safe-area-inset-bottom));
@@ -515,7 +505,6 @@ html[data-theme="light"] .float-icon-btn {
   border: 1px solid rgba(255,255,255,0.08);
 }
 
-/* ---------- Tool Sheet (expandable params above toolbar) ---------- */
 .tool-sheet {
   position: absolute;
   left: 8px;
@@ -554,7 +543,6 @@ html[data-theme="light"] .tool-sheet {
   to   { opacity: 1; transform: translateY(0); }
 }
 
-/* ---------- Panel 1: Transform ---------- */
 .selected-bar {
   display: flex;
   align-items: center;
@@ -723,7 +711,6 @@ html[data-theme="light"] .action-btn {
 }
 .action-btn:disabled { opacity: 0.38; }
 
-/* ---------- Panel 2: Effects ---------- */
 .effects-row {
   display: flex;
   gap: 7px;
@@ -782,7 +769,6 @@ html[data-theme="light"] .adjust-item { background: var(--surface-2); }
 }
 .adjust-item input[type="range"] { height: 20px; }
 
-/* ---------- Panel 3: Frame & BG ---------- */
 .sub-block {
   display: flex;
   flex-direction: column;
@@ -935,7 +921,6 @@ html[data-theme="light"] .custom-upload {
   box-shadow: 0 0 0 2px #14141c, 0 0 0 4px var(--accent), 0 4px 14px var(--accent-glow);
 }
 
-/* ---------- Bottom Toolbar (CapCut-like) ---------- */
 .bottom-toolbar {
   position: absolute;
   left: 0;
@@ -1000,14 +985,12 @@ html[data-theme="light"] .tool-btn.active {
   background: var(--surface-2);
 }
 .tool-btn.active .tb-icon {
-  stroke: url(#grad);
   stroke: var(--accent);
   transform: translateY(-1px);
 }
 .tool-btn.active .tb-label { color: #fff; font-weight: 700; }
 html[data-theme="light"] .tool-btn.active .tb-label { color: var(--accent); }
 
-/* ---------- Crop modal ---------- */
 .crop-overlay {
   position: fixed;
   inset: 0;
@@ -1073,7 +1056,6 @@ html[data-theme="light"] .tool-btn.active .tb-label { color: var(--accent); }
 }
 .primary-btn:active { transform: scale(0.97); filter: brightness(0.94); }
 
-/* ---------- Save modal ---------- */
 .save-overlay {
   position: fixed;
   inset: 0;
@@ -1145,7 +1127,6 @@ html[data-theme="light"] .tool-btn.active .tb-label { color: var(--accent); }
   font-weight: 600;
 }
 
-/* ---------- Loading overlay ---------- */
 .loading-overlay {
   position: fixed;
   inset: 0;
@@ -1179,7 +1160,6 @@ html[data-theme="light"] .tool-btn.active .tb-label { color: var(--accent); }
 .loading-text { font-size: 13px; font-weight: 700; color: var(--text); }
 @keyframes ps-spin { to { transform: rotate(360deg); } }
 
-/* Small screens */
 @media (max-height: 700px) {
   .tool-sheet { max-height: 30dvh; }
   .thumb-item, .thumb-add { width: 36px; height: 36px; }
@@ -1191,3 +1171,205 @@ html[data-theme="light"] .tool-btn.active .tb-label { color: var(--accent); }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ============================================
+   Collapsible UI & dynamic stage
+   ============================================ */
+
+.stage-area {
+  box-sizing: border-box;
+  transition: padding 0.22s ease;
+}
+
+.tool-sheet {
+  padding: 0 11px 11px;
+  max-height: 38dvh;
+}
+
+.tool-sheet .sheet-header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -11px 8px;
+  padding: 10px 13px 8px;
+  border-radius: 20px 20px 0 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(18, 18, 25, 0.97);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+html[data-theme="light"] .tool-sheet .sheet-header {
+  background: rgba(255, 255, 255, 0.98);
+  border-bottom-color: var(--border);
+}
+
+.sheet-drag {
+  width: 26px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+html[data-theme="light"] .sheet-drag { background: var(--border-strong); }
+
+.sheet-title {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sheet-hide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  transition: all 0.16s;
+}
+html[data-theme="light"] .sheet-hide-btn {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.sheet-hide-btn svg { width: 14px; height: 14px; }
+.sheet-hide-btn:active { transform: scale(0.94); }
+
+.reopen-sheet-btn {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  z-index: 34;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 20, 30, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  animation: popIn 0.18s ease;
+}
+html[data-theme="light"] .reopen-sheet-btn {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.reopen-sheet-btn svg { width: 15px; height: 15px; }
+.reopen-sheet-btn:active { transform: translateX(-50%) scale(0.95); }
+
+.app.sheet-minimized .status-text {
+  bottom: calc(136px + env(safe-area-inset-bottom));
+}
+.app.sheet-minimized .floating-history,
+.app.sheet-minimized .layers-wrap {
+  bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.panel-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.panel-collapse-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 700;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+html[data-theme="light"] .panel-collapse-btn {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+}
+.panel-collapse-btn:active { transform: scale(0.95); }
+
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dock-panel.panel-collapsed .panel-body { display: none; }
+.dock-panel.panel-collapsed .panel-collapse-btn {
+  background: var(--accent-grad);
+  color: #fff;
+  border-color: transparent;
+}
+
+.sub-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+.sub-chevron {
+  display: inline-block;
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 0.18s ease;
+  opacity: 0.85;
+}
+.sub-block.collapsed .sub-chevron { transform: rotate(-90deg); }
+.sub-block.collapsed .sub-content { display: none; }
+
+.sub-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.c-slider-head {
+  cursor: pointer;
+  user-select: none;
+}
+.c-slider.collapsed .slider-line { display: none; }
+
+.adjust-head {
+  cursor: pointer;
+  user-select: none;
+}
+.adjust-item.collapsed input[type="range"] { display: none; }
